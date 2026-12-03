@@ -141,7 +141,7 @@ LAST_NAMES = [
 
 ROLE_MIX = [("Student", 0.80), ("Faculty", 0.08), ("Staff", 0.09), ("Admin", 0.03)]
 ROLE_ACTIVITY = {"Student": 1.0, "Faculty": 0.6, "Staff": 0.45, "Admin": 0.15}
-ROLE_CANCEL = {"Student": 0.30, "Faculty": -0.50, "Staff": -0.30, "Admin": -0.80}
+ROLE_CANCEL = {"Student": 0.50, "Faculty": -0.90, "Staff": -0.60, "Admin": -1.20}
 
 # Start-hour preference (open 08:00-22:00 weekdays, 10:00-18:00 weekends)
 HOUR_WEIGHTS = {8: 0.3, 9: 0.7, 10: 1.0, 11: 1.0, 12: 0.8, 13: 1.2, 14: 1.3,
@@ -270,7 +270,7 @@ def make_users(rng, n_users, sim_start):
         favs = rng.sample(cat_ids, rng.choice([1, 1, 2]))
         traits[uid] = dict(
             activity=min(rng.lognormvariate(0, 0.75), 6.0) * ROLE_ACTIVITY[role],
-            cancel_bias=rng.gauss(0, 0.7),
+            cancel_bias=rng.gauss(0, 1.3),
             favs=set(favs),
         )
     return users, traits
@@ -369,13 +369,13 @@ def generate(seed, n_users, sim_start, now, horizon_days):
                         continue              # system would not allow it
 
                 # Cancellation model (observable features + hidden user bias)
-                z = (-2.5 + ROLE_CANCEL[role] + traits[uid]["cancel_bias"]
-                     + (0.4 if d.weekday() == 4 else 0.0)
-                     + (0.5 if d.weekday() >= 5 else 0.0)
-                     + (0.45 if h >= 18 else 0.0) + (0.3 if h <= 9 else 0.0)
-                     + 0.12 * (dur - 2.5)
-                     + (0.5 if (d - reg).days < 45 else 0.0)
-                     + (0.35 if p == "exams" else 0.0))
+                z = (-3.2 + ROLE_CANCEL[role] + traits[uid]["cancel_bias"]
+                     + (0.6 if d.weekday() == 4 else 0.0)
+                     + (0.8 if d.weekday() >= 5 else 0.0)
+                     + (0.8 if h >= 18 else 0.0) + (0.5 if h <= 9 else 0.0)
+                     + 0.25 * (dur - 2.5)
+                     + (0.8 if (d - reg).days < 45 else 0.0)
+                     + (0.6 if p == "exams" else 0.0))
                 cancelled = forced_cancel or rng.random() < sigmoid(z)
 
                 if end <= now:

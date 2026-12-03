@@ -8,14 +8,14 @@ Interactive API docs: http://127.0.0.1:8001/docs
 Env vars: DB_URL (default mysql+pymysql://root:root@127.0.0.1:3306/makerspace),
           ML_HOST (default 127.0.0.1), ML_PORT (default 8001)
 
-The model file is produced by ml/train_cancel.py. After retraining, call
-POST /admin/reload to switch to the new model without restarting.
+Model files are produced by ml/train_cancel.py and ml/train_demand.py. After
+retraining, call POST /admin/reload to switch models without restarting.
 """
 
 import os
 import sys
 import threading
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import List, Optional
 
 import joblib
@@ -29,9 +29,9 @@ ML_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ML_DIR)
 from cancel_features import (DEFAULT_DB_URL, add_features, load_view, new_booking_row,
                              risk_level)
+import demand_features
 
 DB_URL = os.environ.get("DB_URL", DEFAULT_DB_URL)
-CANCEL_MODEL_PATH = os.path.join(ML_DIR, "models", "cancel_model.joblib")
 
 engine = create_engine(DB_URL, pool_pre_ping=True)
 app = FastAPI(title="Makerspace ML Service", version="1.0")
@@ -45,14 +45,16 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
 # --------------------------------------------------------------------------
 
 class ModelStore:
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, name):
+        self.name = name
+        self.path = os.path.join(ML_DIR, "models", "%s_model.joblib" % name)
         self.bundle = None
         self.lock = threading.Lock()
 
     def load(self):
         if not os.path.exists(self.path):
-            raise FileNotFoundError("%s not found - run ml/train_cancel.py first" % self.path)
+            raise FileNotFoundError("%s not found - run ml/train_%s.py first"
+                                    % (self.path, self.name))
         bundle = joblib.load(self.path)
         with self.lock:  # swap the reference atomically; in-flight requests keep the old one
             self.bundle = bundle
@@ -60,20 +62,27 @@ class ModelStore:
 
     def get(self):
         if self.bundle is None:
-            raise HTTPException(503, "Cancellation model not loaded; train it, then "
-                                     "POST /admin/reload")
+            raise HTTPException(503, "%s model not loaded; run ml/train_%s.py, then "
+                                     "POST /admin/reload" % (self.name, self.name))
         return self.bundle
 
+    def info(self):
+        b = self.bundle
+        return None if b is None else {"algorithm": b["algorithm"],
+                                       "trained_at": str(b["trained_at"])}
 
-cancel_store = ModelStore(CANCEL_MODEL_PATH)
+
+stores = {"cancel": ModelStore("cancel"), "demand": ModelStore("demand")}
+cancel_store, demand_store = stores["cancel"], stores["demand"]
 
 
 @app.on_event("startup")
 def startup():
-    try:
-        cancel_store.load()
-    except FileNotFoundError as e:
-        print("WARNING:", e)
+    for store in stores.values():
+        try:
+            store.load()
+        except FileNotFoundError as e:
+            print("WARNING:", e)
 
 
 # --------------------------------------------------------------------------
@@ -139,10 +148,7 @@ def to_predictions(raw, probs, bundle, new=False):
 
 @app.get("/health")
 def health():
-    b = cancel_store.bundle
-    return {"status": "ok",
-            "models": {"cancel": None if b is None else
-                       {"algorithm": b["algorithm"], "trained_at": str(b["trained_at"])}}}
+    return {"status": "ok", "models": {name: st.info() for name, st in stores.items()}}
 
 
 @app.get("/predict/cancel/{reservation_id}", response_model=CancelPrediction)
@@ -187,15 +193,60 @@ def predict_cancel_new(booking: NewBooking):
     return to_predictions(raw, score(raw, bundle), bundle, new=True)[0]
 
 
+class DemandForecast(BaseModel):
+    date: str
+    category_id: int
+    category_name: str
+    predicted_hours: float            # expected completed reservation hours that day
+    capacity_hours: float             # opening hours x number of machines
+    predicted_utilization: float      # predicted_hours / capacity_hours (0 if closed)
+    model: ModelInfo
+
+
+@app.get("/predict/demand", response_model=List[DemandForecast])
+def predict_demand(
+        start: Optional[date] = Query(None, description="First day (default today, "
+                                                        "not in the future)"),
+        days: int = Query(7, ge=1, le=demand_features.HORIZON),
+        category_id: Optional[int] = Query(None)):
+    """Daily demand forecast per equipment category for up to 7 days,
+    using only data before `start`."""
+    bundle = demand_store.get()
+    today = date.today()
+    start = start or today
+    if start > today:
+        raise HTTPException(422, "start cannot be in the future (needs data up to the day "
+                                 "before start)")
+    feats = demand_features.forecast_frame(engine, start, days)
+    if category_id is not None:
+        feats = feats[feats["CategoryID"] == str(category_id)]
+        if feats.empty:
+            raise HTTPException(404, "Category %d not found" % category_id)
+    pred = demand_features.postprocess(bundle["model"].predict(feats), feats)
+    info = ModelInfo(algorithm=bundle["algorithm"], trained_at=str(bundle["trained_at"]))
+    out = []
+    for (_, row), p in zip(feats.iterrows(), pred):
+        cap = float(row["capacity_hours"])
+        out.append(DemandForecast(
+            date=row["CalDate"].date().isoformat(), category_id=int(row["CategoryID"]),
+            category_name=row["CategoryName"], predicted_hours=round(float(p), 2),
+            capacity_hours=cap, predicted_utilization=round(float(p) / cap, 4) if cap else 0.0,
+            model=info))
+    out.sort(key=lambda f: (f.date, f.category_id))
+    return out
+
+
 @app.post("/admin/reload")
 def reload_models():
-    """Reload model files from disk after retraining (hot swap, no restart)."""
-    try:
-        b = cancel_store.load()
-    except FileNotFoundError as e:
-        raise HTTPException(500, str(e))
-    return {"reloaded": ["cancel"], "cancel": {"algorithm": b["algorithm"],
-                                                "trained_at": str(b["trained_at"])}}
+    """Reload all model files from disk after retraining (hot swap, no restart)."""
+    out = {}
+    for name, store in stores.items():
+        try:
+            store.load()
+            out[name] = store.info()
+        except FileNotFoundError as e:
+            out[name] = {"error": str(e)}
+    return out
 
 
 if __name__ == "__main__":

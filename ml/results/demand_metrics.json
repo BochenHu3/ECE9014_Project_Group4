@@ -1,0 +1,99 @@
+{
+  "trained_at": "2026-12-03T18:48:42",
+  "chosen": "xgboost",
+  "target": "completed hours per category per day",
+  "split": {
+    "val_start": "2026-03-01",
+    "test_start": "2026-09-01",
+    "data_end": "2026-12-02"
+  },
+  "test_mean_hours": 8.112,
+  "models": {
+    "naive_last_week": {
+      "val": {
+        "mae": 3.437,
+        "rmse": 4.8701,
+        "wape": 0.7073
+      },
+      "test": {
+        "mae": 4.4821,
+        "rmse": 6.3541,
+        "wape": 0.5525
+      }
+    },
+    "same_weekday_mean4": {
+      "val": {
+        "mae": 3.0008,
+        "rmse": 4.294,
+        "wape": 0.6176
+      },
+      "test": {
+        "mae": 3.7263,
+        "rmse": 5.2859,
+        "wape": 0.4594
+      }
+    },
+    "ridge": {
+      "val": {
+        "mae": 3.4498,
+        "rmse": 4.6786,
+        "wape": 0.7099
+      },
+      "test": {
+        "mae": 3.3516,
+        "rmse": 4.7054,
+        "wape": 0.4132
+      }
+    },
+    "xgboost": {
+      "val": {
+        "mae": 3.2551,
+        "rmse": 4.2817,
+        "wape": 0.6699
+      },
+      "test": {
+        "mae": 3.2567,
+        "rmse": 4.522,
+        "wape": 0.4015
+      }
+    }
+  },
+  "test_mae_by_category": {
+    "3D Printing": {
+      "mae": 6.37,
+      "mean_hours": 18.94
+    },
+    "CNC Machining": {
+      "mae": 2.96,
+      "mean_hours": 5.87
+    },
+    "Electronics": {
+      "mae": 3.74,
+      "mean_hours": 9.38
+    },
+    "Laser Cutting": {
+      "mae": 2.58,
+      "mean_hours": 7.59
+    },
+    "Textiles": {
+      "mae": 1.87,
+      "mean_hours": 2.9
+    },
+    "Woodworking": {
+      "mae": 2.02,
+      "mean_hours": 4.01
+    }
+  },
+  "top_features": {
+    "capacity_hours": 0.2734000086784363,
+    "phase_crunch": 0.08070000261068344,
+    "CategoryID_1": 0.06549999862909317,
+    "phase_exams": 0.06289999932050705,
+    "same_weekday_mean": 0.061900001019239426,
+    "phase_term": 0.0608999989926815,
+    "phase_closed": 0.060499999672174454,
+    "phase_summer": 0.04149999842047691,
+    "roll28": 0.023099999874830246,
+    "is_weekend": 0.022700000554323196
+  }
+}

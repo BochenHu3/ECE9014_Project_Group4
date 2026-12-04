@@ -1,377 +1,108 @@
-// Makerspace frontend: uses existing Flask endpoints only.
-// Set this to the backend URL if the group changes its host or port.
-const API_BASE = "http://127.0.0.1:5001/api";
+'use strict';
+// Local Flask API. Use the same hostname for Live Server and Flask for cookies.
+const API_BASE = 'http://127.0.0.1:5001/api';
 const $ = id => document.getElementById(id);
-
-async function apiRequest(endpoint, options = {}) {
-    let response;
-    try {
-        response = await fetch(`${API_BASE}${endpoint}`, { cache: "no-store", ...options });
-    } catch {
-        throw new Error("Cannot connect to Flask. Check that the backend is running and FRONTEND_ORIGIN matches this page.");
-    }
-    const data = await response.json().catch(() => null);
-    if (!response.ok) {
-        throw new Error(data?.error?.message || `Request failed (${response.status}).`);
-    }
-    if (data === null) throw new Error("The backend did not return valid JSON.");
-    return data;
+const val = id => $(id).value;
+const roles = ['Student','Staff','Faculty','Admin','Administrator'];
+const maintenanceStates = ['Scheduled','In Progress','Completed'];
+const activeStates = ['Pending','Confirmed'];
+const pageTitles = {dashboard:'Dashboard',equipment:'Equipment Search',booking:'Book Equipment',reservations:'Reservations',account:'Account',users:'User Management',maintenance:'Maintenance Management','equipment-analytics':'Equipment Analytics','user-analytics':'User Analytics',predictions:'AI Predictions'};
+const adminPages = new Set(['users','maintenance','equipment-analytics','user-analytics','predictions']);
+const memberPages = new Set(['booking','reservations']);
+let identity = null, sessionVersion = 0, currentPage = 'dashboard', navigation = 0;
+const admin = () => !!identity && ['admin','administrator'].includes(String(identity.role).trim().toLowerCase());
+let busyWrites = 0;
+const activeRequests = new Map();
+function token(key) { const n = (activeRequests.get(key)||0)+1; activeRequests.set(key,n); return [key,n,sessionVersion]; }
+function fresh(t) { return activeRequests.get(t[0])===t[1] && sessionVersion===t[2]; }
+class ApiError extends Error { constructor(message,status,code){super(message);this.status=status;this.code=code;} }
+async function api(path, {method='GET', data, query}={}) {
+    const q = new URLSearchParams();
+    Object.entries(query||{}).forEach(([k,v])=>{if(v!==''&&v!==null&&v!==undefined)q.set(k,String(v));});
+    const opts = {method,credentials:'include',cache:'no-store'};
+    if(data!==undefined){opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(data);}
+    let r;
+    try { r=await fetch(API_BASE+path+(q.size?'?'+q:''),opts); }
+    catch { throw new Error('Cannot connect to Flask. Check port 5001 and FRONTEND_ORIGIN (127.0.0.1:5500).'); }
+    const body=await r.json().catch(()=>null);
+    if(!r.ok) throw new ApiError(body?.error?.message||`Request failed (${r.status}).`,r.status,body?.error?.code);
+    if(body===null) throw new Error('Invalid JSON response from backend.');
+    return body;
 }
-
-async function getList(endpoint, params = new URLSearchParams()) {
-    const query = params.toString();
-    const data = await apiRequest(endpoint + (query ? `?${query}` : ""));
-    if (!Array.isArray(data)) throw new Error("Unexpected response from the backend.");
-    return data;
-}
-
-function showMessage(id, message, type = "info") {
-    const element = $(id);
-    element.textContent = message;
-    element.className = `message ${type}`;
-    element.hidden = !message;
-}
-
-function formatDateTime(value) {
-    return value ? String(value).replace("T", " ").slice(0, 16) : "—";
-}
-
-// datetime-local supplies a wall time, not a UTC timestamp. Preserve it.
-function toApiTime(value) {
-    return value.length === 16 ? `${value}:00` : value;
-}
-
-function validateTimeRange(start, end, required = false) {
-    if (!start && !end && !required) return;
-    if (!start || !end) throw new Error("Please enter both start and end times.");
-    const pattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
-    if (!pattern.test(toApiTime(start)) || !pattern.test(toApiTime(end)) || Number(start.slice(0, 4)) < 1000 || Number(end.slice(0, 4)) < 1000) {
-        throw new Error("Please enter valid dates between years 1000 and 9999.");
-    }
-    if (toApiTime(start) >= toApiTime(end)) throw new Error("End time must be later than start time.");
-}
-
-function validId(value) {
-    return Number.isInteger(value) && value > 0 && value <= 2147483647;
-}
-
-function createStatusBadge(status) {
-    const badge = document.createElement("span");
-    const className = String(status || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    badge.className = `status-badge status-${className}`;
-    badge.textContent = status || "Unknown";
-    return badge;
-}
-
-function appendCell(row, value) {
-    const cell = row.insertCell();
-    if (value instanceof Node) cell.appendChild(value);
-    else cell.textContent = value ?? "—";
-}
-
-function showEmptyTable(body, columns, message) {
-    body.replaceChildren();
-    const cell = body.insertRow().insertCell();
-    cell.colSpan = columns;
-    cell.className = "empty-row";
-    cell.textContent = message;
-}
-
-function populateSelect(id, entries, placeholder) {
-    const select = $(id);
-    const previous = select.value;
-    select.replaceChildren(new Option(placeholder, ""));
-    entries.forEach(([value, label]) => select.add(new Option(label, String(value))));
-    if ([...select.options].some(option => option.value === previous)) select.value = previous;
-}
-
-// Page navigation
-const pageTitles = {
-    dashboard: "Dashboard", equipment: "Equipment Search", booking: "Book Equipment",
-    reservations: "Reservations", users: "User Management", maintenance: "Maintenance Management",
-    "equipment-analytics": "Equipment Analytics", "user-analytics": "User Analytics"
-};
-let currentPage = "dashboard";
-let navigationId = 0;
-
-async function showPage(pageId) {
-    const target = $(pageId);
-    if (!target || !Object.hasOwn(pageTitles, pageId)) return;
-    currentPage = pageId;
-    const thisNavigation = ++navigationId;
-    document.querySelectorAll(".page").forEach(page => {
-        const active = page === target;
-        page.hidden = !active;
-        page.classList.toggle("active", active);
-    });
-    document.querySelectorAll(".nav-item").forEach(item => {
-        const active = item.dataset.page === pageId;
-        item.classList.toggle("active", active);
-        if (active) item.setAttribute("aria-current", "page");
-        else item.removeAttribute("aria-current");
-    });
-    $("page-title").textContent = pageTitles[pageId];
-    window.scrollTo(0, 0);
-    switch (pageId) {
-        case "dashboard": await loadDashboard(); break;
-        case "equipment": await loadEquipmentPage(); break;
-        case "booking": await loadBookingEquipment(); break;
-        case "reservations": await loadReservations(); break;
-    }
-    return thisNavigation === navigationId;
-}
-document.querySelectorAll("[data-page]").forEach(button => {
-    button.addEventListener("click", () => showPage(button.dataset.page));
-});
-
-// Dashboard: fresh database reads on page entry, refresh and booking success.
-let dashboardRequestId = 0;
-async function loadDashboard() {
-    const requestId = ++dashboardRequestId;
-    const statIds = ["total-equipment", "available-equipment", "maintenance-equipment", "total-reservations"];
-    statIds.forEach(id => $(id).textContent = "—");
-    showMessage("dashboard-message", "Loading database information...");
-    try {
-        const [equipment, reservations] = await Promise.all([getList("/equipment"), getList("/reservations")]);
-        if (requestId !== dashboardRequestId) return;
-        $("total-equipment").textContent = equipment.length;
-        $("available-equipment").textContent = equipment.filter(item => item.equipmentStatus === "Available").length;
-        $("maintenance-equipment").textContent = equipment.filter(item => item.equipmentStatus === "Maintenance").length;
-        $("total-reservations").textContent = reservations.length;
-        const time = new Date().toLocaleTimeString("en-CA", { timeZone: "America/Toronto" });
-        showMessage("dashboard-message", `Connected to database | Last updated: ${time} (London, ON)`, "success");
-    } catch (error) {
-        if (requestId === dashboardRequestId) showMessage("dashboard-message", error.message, "error");
-    }
-}
-$("refresh-dashboard").addEventListener("click", loadDashboard);
-
-// Equipment search: server filters name, category, location and time range.
-// Status is filtered client-side against actual returned records.
-let equipmentPageRequestId = 0;
-let equipmentRequestId = 0;
-async function loadEquipmentPage() {
-    const requestId = ++equipmentPageRequestId;
-    showMessage("equipment-message", "Loading equipment...");
-    try {
-        const equipment = await getList("/equipment");
-        if (requestId !== equipmentPageRequestId || currentPage !== "equipment") return;
-        const categories = new Map();
-        const locations = new Map();
-        const statuses = new Set();
-        equipment.forEach(item => {
-            categories.set(item.categoryId, item.categoryName);
-            locations.set(item.locationId, `${item.buildingName} - Room ${item.roomNumber}`);
-            if (item.equipmentStatus) statuses.add(item.equipmentStatus);
-        });
-        populateSelect("search-category", [...categories.entries()], "All Categories");
-        populateSelect("search-location", [...locations.entries()], "All Locations");
-        populateSelect("search-status", [...statuses].sort().map(status => [status, status]), "All Statuses");
-        await searchEquipment();
-    } catch (error) {
-        if (requestId !== equipmentPageRequestId || currentPage !== "equipment") return;
-        showEmptyTable($("equipment-table-body"), 6, "Unable to load equipment.");
-        showMessage("equipment-message", error.message, "error");
-    }
-}
-
-async function searchEquipment() {
-    const requestId = ++equipmentRequestId;
-    const name = $("search-name").value.trim();
-    const categoryId = $("search-category").value;
-    const locationId = $("search-location").value;
-    const status = $("search-status").value;
-    const start = $("search-start").value;
-    const end = $("search-end").value;
-    const body = $("equipment-table-body");
-    try {
-        validateTimeRange(start, end);
-        const params = new URLSearchParams();
-        if (name) params.set("name", name);
-        if (categoryId) params.set("categoryId", categoryId);
-        if (locationId) params.set("locationId", locationId);
-        if (start && end) {
-            params.set("startTime", toApiTime(start));
-            params.set("endTime", toApiTime(end));
-        }
-        showMessage("equipment-message", "Searching equipment...");
-        showEmptyTable(body, 6, "Searching...");
-        let equipment = await getList("/equipment", params);
-        if (requestId !== equipmentRequestId) return;
-        if (status) equipment = equipment.filter(item => item.equipmentStatus === status);
-        renderEquipmentTable(equipment, start, end);
-        showMessage("equipment-message", `${equipment.length} equipment record(s) found.`, "success");
-    } catch (error) {
-        if (requestId !== equipmentRequestId) return;
-        showEmptyTable(body, 6, "No results displayed.");
-        showMessage("equipment-message", error.message, "error");
-    }
-}
-
-function renderEquipmentTable(equipment, start, end) {
-    const body = $("equipment-table-body");
-    body.replaceChildren();
-    if (!equipment.length) return showEmptyTable(body, 6, "No equipment found.");
-    equipment.forEach(item => {
-        const row = body.insertRow();
-        appendCell(row, item.equipmentId);
-        appendCell(row, item.equipmentName);
-        appendCell(row, item.categoryName);
-        appendCell(row, `${item.buildingName} - Room ${item.roomNumber}`);
-        appendCell(row, createStatusBadge(item.equipmentStatus));
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = "Book";
-        button.className = "btn-primary btn-small";
-        button.disabled = item.equipmentStatus !== "Available";
-        button.addEventListener("click", async () => {
-            if (bookingInProgress) return;
-            const stillOnPage = await showPage("booking");
-            if (!stillOnPage || currentPage !== "booking") return;
-            $("booking-equipment").value = String(item.equipmentId);
-            $("booking-start").value = start;
-            $("booking-end").value = end;
-            if (!$("booking-equipment").value && !$("booking-message").classList.contains("error")) {
-                showMessage("booking-message", "This equipment is no longer available. Please select another item.", "error");
-            }
-        });
-        appendCell(row, button);
-    });
-}
-$("equipment-search-form").addEventListener("submit", event => { event.preventDefault(); searchEquipment(); });
-$("equipment-search-form").addEventListener("reset", () => setTimeout(searchEquipment, 0));
-
-// Create reservation through existing POST endpoint. The backend is authoritative
-// for conflicts, equipment availability and user existence.
-let bookingInProgress = false;
-let bookingLoadId = 0;
-const bookingSubmit = $("booking-form").querySelector('button[type="submit"]');
-async function loadBookingEquipment() {
-    if (bookingInProgress) return;
-    const requestId = ++bookingLoadId;
-    bookingSubmit.disabled = true;
-    showMessage("booking-message", "Loading available equipment...");
-    try {
-        const equipment = await getList("/equipment");
-        if (requestId !== bookingLoadId) return;
-        const available = equipment.filter(item => item.equipmentStatus === "Available");
-        populateSelect("booking-equipment", available.map(item => [item.equipmentId, `${item.equipmentName} (${item.categoryName})`]), "Select equipment");
-        showMessage("booking-message", available.length ? "" : "No equipment is currently available.");
-        bookingSubmit.disabled = available.length === 0;
-    } catch (error) {
-        if (requestId !== bookingLoadId) return;
-        populateSelect("booking-equipment", [], "Unable to load equipment");
-        showMessage("booking-message", error.message, "error");
-    }
-}
-
-async function createReservation(event) {
-    event.preventDefault();
-    if (bookingInProgress || bookingSubmit.disabled) return;
-    $("booking-result").hidden = true;
-    const userId = Number($("booking-user").value);
-    const equipmentId = Number($("booking-equipment").value);
-    const start = $("booking-start").value;
-    const end = $("booking-end").value;
-    try {
-        if (!validId(userId)) throw new Error("Please enter a valid User ID.");
-        if (!validId(equipmentId)) throw new Error("Please select equipment.");
-        validateTimeRange(start, end, true);
-    } catch (error) {
-        showMessage("booking-message", error.message, "error");
-        return;
-    }
-    bookingInProgress = true;
-    bookingSubmit.disabled = true;
-    bookingSubmit.textContent = "Submitting...";
-    const fields = [...$("booking-form").querySelectorAll("input, select")];
-    fields.forEach(field => field.disabled = true);
-    const equipmentLabel = $("booking-equipment").selectedOptions[0]?.textContent;
-    showMessage("booking-message", "Creating reservation...");
-    try {
-        const result = await apiRequest("/reservations", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId, equipmentId, startTime: toApiTime(start), endTime: toApiTime(end) })
-        });
-        showMessage("booking-message", "Reservation successfully created.", "success");
-        renderBookingResult(result, equipmentLabel);
-        $("reservation-user").value = result.userId;
-        $("reservation-status").value = "";
-        $("booking-start").value = "";
-        $("booking-end").value = "";
-        // Re-fetch records; no local mock data or optimistic counts.
-        await Promise.all([loadDashboard(), loadReservations()]);
-    } catch (error) {
-        showMessage("booking-message", `${error.message} If the connection was interrupted, check Reservations before retrying.`, "error");
-    } finally {
-        bookingInProgress = false;
-        fields.forEach(field => field.disabled = false);
-        bookingSubmit.disabled = false;
-        bookingSubmit.textContent = "Confirm Reservation";
-    }
-}
-
-function renderBookingResult(result, equipmentLabel) {
-    const container = $("booking-result-content");
-    container.replaceChildren();
-    const details = [
-        ["Reservation ID", result.reservationId], ["User ID", result.userId],
-        ["Equipment", equipmentLabel || result.equipmentId],
-        ["Start Time", formatDateTime(result.startTime)], ["End Time", formatDateTime(result.endTime)],
-        ["Status", result.reservationStatus]
-    ];
-    details.forEach(([label, value]) => {
-        const paragraph = document.createElement("p");
-        const strong = document.createElement("strong");
-        strong.textContent = `${label}: `;
-        paragraph.append(strong, document.createTextNode(String(value ?? "—")));
-        container.appendChild(paragraph);
-    });
-    $("booking-result").hidden = false;
-}
-$("booking-form").addEventListener("submit", createReservation);
-$("view-booking-btn").addEventListener("click", () => showPage("reservations"));
-
-// Reservation list: User ID sent to API, status filtered in browser.
-let reservationRequestId = 0;
-async function loadReservations() {
-    const requestId = ++reservationRequestId;
-    const userId = $("reservation-user").value;
-    const status = $("reservation-status").value;
-    const body = $("reservation-table-body");
-    try {
-        if (userId && !validId(Number(userId))) throw new Error("Please enter a valid User ID.");
-        showMessage("reservation-message", "Loading reservations...");
-        showEmptyTable(body, 6, "Loading...");
-        const params = new URLSearchParams();
-        if (userId) params.set("userId", userId);
-        let reservations = await getList("/reservations", params);
-        if (requestId !== reservationRequestId) return;
-        if (status) reservations = reservations.filter(item => item.reservationStatus === status);
-        renderReservations(reservations);
-        showMessage("reservation-message", `${reservations.length} reservation record(s) found.`, "success");
-    } catch (error) {
-        if (requestId !== reservationRequestId) return;
-        showEmptyTable(body, 6, "Unable to load reservations.");
-        showMessage("reservation-message", error.message, "error");
-    }
-}
-function renderReservations(reservations) {
-    const body = $("reservation-table-body");
-    body.replaceChildren();
-    if (!reservations.length) return showEmptyTable(body, 6, "No reservations found.");
-    reservations.forEach(item => {
-        const row = body.insertRow();
-        appendCell(row, item.reservationId);
-        appendCell(row, item.userId);
-        appendCell(row, item.equipmentName);
-        appendCell(row, formatDateTime(item.startTime));
-        appendCell(row, formatDateTime(item.endTime));
-        appendCell(row, createStatusBadge(item.reservationStatus));
-    });
-}
-$("reservation-filter-form").addEventListener("submit", event => { event.preventDefault(); loadReservations(); });
-$("reservation-filter-form").addEventListener("reset", () => setTimeout(loadReservations, 0));
-
-showPage("dashboard");
+async function list(path,query){const rows=await api(path,{query});if(!Array.isArray(rows))throw new Error('Unexpected list response.');return rows;}
+function msg(id,text='',type='info'){const el=$(id);el.textContent=text;el.className='message '+type;el.hidden=!text;}
+function error(id,e){msg(id,e.message||String(e),'error');}
+function dateTime(v){return v?String(v).replace('T',' '):'—';}
+function apiTime(v){return v.length===16?v+':00':v;}
+function dateRange(s,e,optional=false){if(!s&&!e&&optional)return;if(!s||!e)throw new Error('Please enter both start and end times.');if(apiTime(s)>=apiTime(e))throw new Error('End time must be later than start time.');}
+function validId(v){return Number.isInteger(v)&&v>0&&v<=2147483647;}
+function numberId(v){const n=Number(v);if(!validId(n))throw new Error('Select or enter a valid ID.');return n;}
+function percent(v){return v==null?'—':(Number(v)*100).toFixed(2)+'%';}
+function hours(v){return v==null?'—':Number(v).toFixed(2);}
+function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text??'—');if(cls)n.className=cls;return n;}
+function badge(s){return node('span',s||'Unknown','status-badge status-'+String(s||'unknown').toLowerCase().replace(/[^a-z0-9]+/g,'-'));}
+function button(text,fn,cls='btn-secondary btn-small'){const b=node('button',text,cls);b.type='button';b.addEventListener('click',async()=>{if(b.disabled)return;b.disabled=true;try{await fn();}finally{b.disabled=false;}});return b;}
+function actions(...buttons){const el=node('div',undefined,'row-actions');el.append(...buttons);return el;}
+function empty(id,n,text){const b=$(id);b.replaceChildren();const cell=b.insertRow().insertCell();cell.colSpan=n;cell.className='empty-row';cell.textContent=text;}
+function table(id,n,rows,mapper){const b=$(id);b.replaceChildren();if(!rows.length){empty(id,n,'No records found.');return;}for(const item of rows){const r=b.insertRow();for(const value of mapper(item)){const td=r.insertCell();if(value instanceof Node)td.append(value);else td.textContent=value??'—';}}}
+function options(id,entries,placeholder='Select an option'){const el=$(id),old=el.value;el.replaceChildren(new Option(placeholder,''));for(const [v,t] of entries)el.add(new Option(t,String(v)));if([...el.options].some(o=>o.value===old))el.value=old;}
+const equipmentOptions = rows => rows.map(e=>[e.equipmentId,`${e.equipmentName} (#${e.equipmentId})`]);
+function bind(id,fn){$(id).addEventListener('submit',e=>{e.preventDefault();fn(e);});}
+async function writeForm(form, message, fn){if(form.dataset.busy)return;form.dataset.busy='1';busyWrites++;const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try{await fn();}catch(e){error(message,e);}finally{delete form.dataset.busy;busyWrites--;buttons.forEach(b=>b.disabled=false);}}
+async function lookup(){const [categories,locations]=await Promise.all([list('/categories'),list('/locations')]);return {categories:categories.map(c=>[c.categoryId,c.categoryName]),locations:locations.map(l=>[l.locationId,`${l.buildingName} - Room ${l.roomNumber}`])};}
+function clearPrivate(){['reservation-table-body','users-body','maintenance-body','ea-body','ua-body','demand-body','risk-body','ea-chart','ua-chart','booking-result-content'].forEach(id=>$(id).replaceChildren());$('booking-result').hidden=true; $('editor').close(); $('editor-content').replaceChildren();['reservation-message','users-message','maintenance-message','ea-message','ua-message','demand-message','risk-message','profile-message','booking-message','editor-message'].forEach(id=>msg(id));['booking-user','reservation-user','profile-first','profile-last','profile-email','profile-password'].forEach(id=>$(id).value='');$('booking-form').reset();$('reservation-filter-form').reset();$('capacity-note').textContent='';$('total-reservations').textContent='—';}
+function setIdentity(u){sessionVersion++;identity=u;clearPrivate();document.querySelectorAll('[data-admin]').forEach(el=>el.hidden=!admin());$('identity').textContent=u?`${u.firstName} ${u.lastName} · ${u.role}`:'Guest';$('account-button').textContent=u?'My account':'Sign in';$('logout-button').hidden=!u;$('login-panel').hidden=!!u;$('register-panel').hidden=!!u;$('profile-panel').hidden=!u;$('reservation-stat-label').textContent=admin()?'Total Reservations':'My Reservations';$('access-note').textContent=u?(admin()?'Administrator workspace: manage users, reservations, maintenance, analytics and predictions.':'Your reservations and profile are linked to your signed-in account.'):'Sign in to book equipment and view your own reservations. Equipment search is public.';if(u){fillProfile(u);$('booking-user').value=u.userId;$('reservation-user').value=admin()?'':u.userId;}$('booking-user').readOnly=!admin();$('reservation-user').readOnly=!admin();}
+function fillProfile(u){$('profile-first').value=u.firstName;$('profile-last').value=u.lastName;$('profile-email').value=u.email;$('profile-password').value='';}
+async function showPage(page){if(!Object.hasOwn(pageTitles,page))return false;if((memberPages.has(page)||adminPages.has(page))&&!identity){await showPage('account');msg('login-message','Please sign in to access this feature.');return false;}if(adminPages.has(page)&&!admin()){await showPage('dashboard');msg('dashboard-message','Administrator access is required.','error');return false;}currentPage=page;const n=++navigation;document.querySelectorAll('.page').forEach(el=>{el.hidden=el.id!==page;el.classList.toggle('active',el.id===page);});document.querySelectorAll('.nav-item').forEach(b=>{const on=b.dataset.page===page;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});$('page-title').textContent=pageTitles[page];window.scrollTo(0,0);const loads={dashboard:loadDashboard,equipment:loadEquipmentPage,booking:loadBooking,reservations:loadReservations,users:loadUsers,maintenance:loadMaintenancePage,'equipment-analytics':loadEquipmentAnalysisPage,'user-analytics':loadUserAnalysis,predictions:loadPredictionsPage};if(loads[page])await loads[page]();return n===navigation;}
+document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>showPage(b.dataset.page)));
+// Auth: never persist passwords or session identifiers in browser storage.
+bind('login-form',e=>writeForm(e.currentTarget,'login-message',async()=>{msg('login-message','Signing in...');try{await api('/login',{method:'POST',data:{email:val('login-email').trim(),password:val('login-password')}});const verified=await api('/me');setIdentity(verified);$('login-form').reset();await showPage('dashboard');}finally{$('login-password').value='';}}));
+bind('register-form',e=>writeForm(e.currentTarget,'register-message',async()=>{await api('/users',{method:'POST',data:{firstName:val('register-first').trim(),lastName:val('register-last').trim(),email:val('register-email').trim(),password:val('register-password'),role:'Student'}});$('login-email').value=val('register-email');$('register-form').reset();msg('register-message','Account created. Sign in above.','success');}));
+bind('profile-form',e=>writeForm(e.currentTarget,'profile-message',async()=>{const body={firstName:val('profile-first').trim(),lastName:val('profile-last').trim(),email:val('profile-email').trim()};if(val('profile-password'))body.password=val('profile-password');const u=await api('/users/'+identity.userId,{method:'PATCH',data:body});identity=u;fillProfile(u);$('identity').textContent=`${u.firstName} ${u.lastName} · ${u.role}`;msg('profile-message','Profile updated.','success');}));
+$('logout-button').onclick=async()=>{if(busyWrites){alert('Wait for the current save to finish.');return;}$('logout-button').disabled=true;try{await api('/logout',{method:'POST',data:{}});setIdentity(null);await showPage('dashboard');}catch(e){alert(e.message);}finally{$('logout-button').disabled=false;}};
+// Dashboard, public search, existing reservation creation.
+async function loadDashboard(){const t=token('dash');['total-equipment','available-equipment','maintenance-equipment','total-reservations'].forEach(id=>$(id).textContent='—');msg('dashboard-message','Loading database information...');try{const [eq,res]=await Promise.all([list('/equipment'),identity?list('/reservations'):Promise.resolve(null)]);if(!fresh(t))return;$('total-equipment').textContent=eq.length;$('available-equipment').textContent=eq.filter(x=>x.equipmentStatus==='Available').length;$('maintenance-equipment').textContent=eq.filter(x=>x.equipmentStatus==='Maintenance').length;$('total-reservations').textContent=res?res.length:'Sign in';msg('dashboard-message','Connected to database | Last updated: '+new Date().toLocaleTimeString('en-CA',{timeZone:'America/Toronto'})+' (London, ON)','success');}catch(e){if(fresh(t))error('dashboard-message',e);}}
+$('refresh-dashboard').onclick=loadDashboard;
+async function loadEquipmentPage(){const t=token('eqpage');try{const [refs,eq]=await Promise.all([lookup(),list('/equipment')]);if(!fresh(t)||currentPage!=='equipment')return;options('search-category',refs.categories,'All categories');options('search-location',refs.locations,'All locations');options('search-status',[...new Set(eq.map(x=>x.equipmentStatus))].map(x=>[x,x]),'All statuses');await searchEquipment();}catch(e){if(fresh(t))error('equipment-message',e);}}
+async function searchEquipment(){const t=token('eq');const s=val('search-start'),e=val('search-end');try{dateRange(s,e,true);msg('equipment-message','Searching...');let rows=await list('/equipment',{name:val('search-name').trim(),categoryId:val('search-category'),locationId:val('search-location'),startTime:s?apiTime(s):'',endTime:e?apiTime(e):''});if(!fresh(t))return;if(val('search-status'))rows=rows.filter(r=>r.equipmentStatus===val('search-status'));table('equipment-table-body',6,rows,r=>{const b=button('Book',async()=>{if(!await showPage('booking'))return;$('booking-equipment').value=r.equipmentId;$('booking-start').value=s;$('booking-end').value=e;},'btn-primary btn-small');b.disabled=r.equipmentStatus!=='Available';return [r.equipmentId,r.equipmentName,r.categoryName,`${r.buildingName} - Room ${r.roomNumber}`,badge(r.equipmentStatus),b];});msg('equipment-message',`${rows.length} equipment record(s) found.`,'success');}catch(err){if(fresh(t)){empty('equipment-table-body',6,'No results displayed.');error('equipment-message',err);}}}
+bind('equipment-search-form',searchEquipment);$('equipment-search-form').addEventListener('reset',()=>setTimeout(searchEquipment,0));
+async function loadBooking(){const t=token('booking');try{const rows=await list('/equipment');if(!fresh(t))return;options('booking-equipment',equipmentOptions(rows.filter(r=>r.equipmentStatus==='Available')),'Select equipment');if(!admin())$('booking-user').value=identity.userId;msg('booking-message');}catch(e){if(fresh(t))error('booking-message',e);}}
+bind('booking-form',e=>writeForm(e.currentTarget,'booking-message',async()=>{const start=val('booking-start'),end=val('booking-end');dateRange(start,end);$('booking-result').hidden=true;const r=await api('/reservations',{method:'POST',data:{userId:admin()?numberId(val('booking-user')):identity.userId,equipmentId:numberId(val('booking-equipment')),startTime:apiTime(start),endTime:apiTime(end)}});const box=$('booking-result-content');box.replaceChildren(details([['Reservation ID',r.reservationId],['User ID',r.userId],['Equipment ID',r.equipmentId],['Start',dateTime(r.startTime)],['End',dateTime(r.endTime)],['Status',r.reservationStatus]]));$('booking-result').hidden=false;msg('booking-message','Reservation successfully created.','success');$('booking-start').value='';$('booking-end').value='';$('reservation-user').value=r.userId;$('reservation-status').value='';await loadDashboard();}));
+$('view-booking-btn').onclick=()=>showPage('reservations');
+// Modal editor; textContent for database values, no HTML injection.
+const dialog=$('editor');let editorSerial=0;function openEditor(title){editorSerial++;$('editor-title').textContent=title;$('editor-content').replaceChildren();msg('editor-message');if(!dialog.open)dialog.showModal();return editorSerial;}
+function editorCurrent(n){return dialog.open&&editorSerial===n;}
+function closeEditor(){if(!busyWrites){editorSerial++;dialog.close();$('editor-content').replaceChildren();}}
+$('close-editor').onclick=closeEditor;dialog.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
+function details(fields){const div=node('div',undefined,'detail-grid');for(const [key,value] of fields){const item=node('div');item.append(node('small',key),node('strong',value));div.append(item);}return div;}
+function editorForm(fields,save,onSave){const f=node('form'),grid=node('div',undefined,'form-grid'),controls={};for(const spec of fields){const [key,label,type,value,extra={}]=spec;const wrap=node('div',undefined,'form-group'),lab=node('label',label),el=node(type==='select'?'select':'input');el.id='editor-'+key;lab.htmlFor=el.id;el.name=key;if(type==='select'){for(const [v,l] of extra.options)el.add(new Option(l,String(v)));}else el.type=type;for(const [k,v] of Object.entries(extra)){if(k!=='options')el[k]=v;}el.value=value??'';wrap.append(lab,el);grid.append(wrap);controls[key]=el;}const submit=node('button',save,'btn-primary');submit.type='submit';f.append(grid,submit);f.addEventListener('submit',e=>{e.preventDefault();writeForm(f,'editor-message',async()=>{const v=Object.fromEntries(Object.entries(controls).map(([k,el])=>[k,el.value]));await onSave(v);});});$('editor-content').append(f);return f;}
+const modalTime={required:true,step:'1',min:'1000-01-01T00:00',max:'9999-12-31T23:59:59'};
+function doneEditor(){editorSerial++;dialog.close();$('editor-content').replaceChildren();}
+// Reservation ownership is enforced by Flask as well as UI navigation.
+async function loadReservations(){const t=token('res');msg('reservation-message','Loading reservations...');try{if(!identity)return;const uid=admin()?val('reservation-user'):identity.userId;let rows=await list('/reservations',{userId:uid});if(!fresh(t))return;if(val('reservation-status'))rows=rows.filter(r=>r.reservationStatus===val('reservation-status'));table('reservation-table-body',7,rows,r=>{const a=[button('Details',()=>reservationEditor(r.reservationId,false))];if(activeStates.includes(r.reservationStatus)){a.push(button('Edit',()=>reservationEditor(r.reservationId,true)),button('Cancel',()=>cancelReservation(r),'btn-danger'));}return [r.reservationId,r.userId,r.equipmentName,dateTime(r.startTime),dateTime(r.endTime),badge(r.reservationStatus),actions(...a)];});msg('reservation-message',`${rows.length} reservation record(s) found.`,'success');}catch(e){if(fresh(t)){empty('reservation-table-body',7,'Unable to load reservations.');error('reservation-message',e);}}}
+bind('reservation-filter-form',loadReservations);$('reservation-filter-form').addEventListener('reset',()=>setTimeout(()=>{if(identity&&!admin())$('reservation-user').value=identity.userId;loadReservations();},0));
+async function reservationEditor(id,edit){const n=openEditor(edit?'Edit reservation #'+id:'Reservation #'+id);try{const r=await api('/reservations/'+id);if(!editorCurrent(n))return;$('editor-content').append(details([['User ID',r.userId],['Equipment',r.equipmentName],['Start',dateTime(r.startTime)],['End',dateTime(r.endTime)],['Status',r.reservationStatus]]));if(admin()){const p=r.cancellationRisk;const risk=node('p',p?`AI cancellation risk: ${percent(p.cancelProb)} (${p.riskLevel})`:'AI cancellation risk unavailable. Configure and train the cancellation model.','helper-text');$('editor-content').append(risk,button('Refresh cancellation risk',async()=>{try{const prediction=await api(`/reservations/${id}/cancellation-risk`);if(editorCurrent(n))risk.textContent=`AI cancellation risk: ${percent(prediction.cancelProb)} (${prediction.riskLevel})`;}catch(e){if(editorCurrent(n))risk.textContent=e.message;}}));}if(edit){const equipment=await list('/equipment');if(!editorCurrent(n))return;editorForm([['equipmentId','Equipment','select',r.equipmentId,{required:true,options:equipmentOptions(equipment.filter(x=>x.equipmentStatus==='Available'||x.equipmentId===r.equipmentId))}],['startTime','Start time','datetime-local',r.startTime,modalTime],['endTime','End time','datetime-local',r.endTime,modalTime]],'Save changes',async v=>{dateRange(v.startTime,v.endTime);await api('/reservations/'+id,{method:'PATCH',data:{equipmentId:numberId(v.equipmentId),startTime:apiTime(v.startTime),endTime:apiTime(v.endTime)}});doneEditor();await Promise.all([loadReservations(),loadDashboard()]);msg('reservation-message','Reservation updated.','success');});}}catch(e){if(editorCurrent(n))error('editor-message',e);}}
+async function cancelReservation(r){if(!confirm(`Cancel reservation #${r.reservationId}?`))return;busyWrites++;try{await api(`/reservations/${r.reservationId}/cancel`,{method:'PATCH',data:{}});await Promise.all([loadReservations(),loadDashboard()]);msg('reservation-message','Reservation cancelled.','success');}catch(e){error('reservation-message',e);}finally{busyWrites--;}}
+// User accounts (admin list/create/edit; ordinary users use My profile).
+async function loadUsers(){const t=token('users');msg('users-message','Loading users...');try{const rows=await list('/users',{name:val('user-name').trim(),role:val('user-role')});if(!fresh(t))return;table('users-body',6,rows,u=>[u.userId,`${u.firstName} ${u.lastName}`,u.email,badge(u.role),u.registrationDate,button('Edit',()=>userEditor(u.userId))]);msg('users-message',`${rows.length} user(s).`,'success');}catch(e){if(fresh(t)){empty('users-body',6,'Unable to load users.');error('users-message',e);}}}
+bind('user-filter',loadUsers);$('new-user').onclick=()=>userEditor();
+async function userEditor(id){const n=openEditor(id?'Edit user #'+id:'Create user');try{const u=id?await api('/users/'+id):{};if(!editorCurrent(n))return;editorForm([['firstName','First name','text',u.firstName,{required:true,maxLength:50}],['lastName','Last name','text',u.lastName,{required:true,maxLength:50}],['email','Email','email',u.email,{required:true,maxLength:255}],['role','Role','select',u.role||'Student',{options:roles.map(x=>[x,x])}],['password',id?'New password (optional)':'Password (12–128 characters)','password','',{required:!id,minLength:12,maxLength:128,autocomplete:'new-password'}]],id?'Save user':'Create user',async v=>{const data={firstName:v.firstName.trim(),lastName:v.lastName.trim(),email:v.email.trim(),role:v.role};if(v.password)data.password=v.password;const result=await api(id?'/users/'+id:'/users',{method:id?'PATCH':'POST',data});if(id===identity.userId){identity=result;fillProfile(result);$('identity').textContent=`${result.firstName} ${result.lastName} · ${result.role}`;}doneEditor();await loadUsers();msg('users-message',id?'User updated.':'User created.','success');});}catch(e){if(editorCurrent(n))error('editor-message',e);}}
+// Maintenance records and equipment status are changed transactionally by Flask.
+async function loadMaintenancePage(){const t=token('maintpage');try{const eq=await list('/equipment');if(!fresh(t))return;options('maintenance-equipment-filter',equipmentOptions(eq),'All equipment');await loadMaintenance();}catch(e){if(fresh(t))error('maintenance-message',e);}}
+async function loadMaintenance(){const t=token('maint');msg('maintenance-message','Loading maintenance...');try{const rows=await list('/maintenance',{equipmentId:val('maintenance-equipment-filter'),status:val('maintenance-status-filter')});if(!fresh(t))return;table('maintenance-body',7,rows,r=>[r.maintenanceId,r.equipmentName,dateTime(r.maintenanceStart),dateTime(r.maintenanceEnd),r.maintenanceDescription,badge(r.maintenanceStatus),button('Edit',()=>maintenanceEditor(r.maintenanceId))]);msg('maintenance-message',`${rows.length} maintenance record(s).`,'success');}catch(e){if(fresh(t)){empty('maintenance-body',7,'Unable to load maintenance.');error('maintenance-message',e);}}}
+bind('maintenance-filter',loadMaintenance);$('new-maintenance').onclick=()=>maintenanceEditor();
+async function maintenanceEditor(id){const n=openEditor(id?'Edit maintenance #'+id:'Create maintenance');try{const [r,eq]=await Promise.all([id?api('/maintenance/'+id):Promise.resolve({}),list('/equipment')]);if(!editorCurrent(n))return;editorForm([['equipmentId','Equipment','select',r.equipmentId||'',{required:true,options:[['','Select equipment'],...equipmentOptions(eq)]}],['maintenanceStart','Start time','datetime-local',r.maintenanceStart,modalTime],['maintenanceEnd','End time (optional)','datetime-local',r.maintenanceEnd,{...modalTime,required:false}],['maintenanceDescription','Description (optional)','text',r.maintenanceDescription,{maxLength:255}],['maintenanceStatus','Status','select',r.maintenanceStatus||'Scheduled',{options:maintenanceStates.map(x=>[x,x])}]],id?'Save maintenance':'Create maintenance',async v=>{if(v.maintenanceEnd)dateRange(v.maintenanceStart,v.maintenanceEnd);if(v.maintenanceStatus==='Completed'&&!v.maintenanceEnd)throw new Error('Completed maintenance requires an end time.');await api(id?'/maintenance/'+id:'/maintenance',{method:id?'PATCH':'POST',data:{equipmentId:numberId(v.equipmentId),maintenanceStart:apiTime(v.maintenanceStart),maintenanceEnd:v.maintenanceEnd?apiTime(v.maintenanceEnd):null,maintenanceDescription:v.maintenanceDescription.trim()||null,maintenanceStatus:v.maintenanceStatus}});doneEditor();await Promise.all([loadMaintenance(),loadDashboard()]);msg('maintenance-message',id?'Maintenance updated.':'Maintenance created.','success');});}catch(e){if(editorCurrent(n))error('editor-message',e);}}
+// Analytics: keep backend's definitions, not a different client-side metric.
+function londonDay(d=new Date()){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}
+function defaultDates(p){if(val(p+'-start')&&val(p+'-end'))return;const today=londonDay();const day=new Date(today+'T12:00:00Z');day.setUTCDate(day.getUTCDate()-29);$(p+'-start').value=day.toISOString().slice(0,10);$(p+'-end').value=today;}
+function analysisDates(p){defaultDates(p);const startDate=val(p+'-start'),endDate=val(p+'-end');const days=(Date.parse(endDate)-Date.parse(startDate))/86400000;if(!Number.isFinite(days)||days<0||days>365)throw new Error('Choose a valid date range of at most 366 days.');return {startDate,endDate};}
+function chart(id,rows,metric,caption){const root=$(id);root.replaceChildren();if(!rows.length)return;root.append(node('h3',caption));const max=Math.max(1,...rows.map(r=>Number(r[metric])||0));for(const r of rows.slice(0,30)){const row=node('div',undefined,'bar-row'),track=node('div',undefined,'bar-track'),fill=node('div',undefined,'bar-fill');fill.style.width=Math.max(0,(Number(r[metric])||0)/max*100)+'%';track.append(fill);row.append(node('span',r.groupName),track,node('span',hours(r[metric])+' h'));root.append(row);}if(rows.length>30)root.append(node('p','Chart shows first 30 rows; the table includes all results.','helper-text'));}
+async function loadEquipmentAnalysisPage(){const t=token('eapage');try{const refs=await lookup();if(!fresh(t))return;options('ea-category',refs.categories,'All categories');options('ea-location',refs.locations,'All locations');defaultDates('ea');await loadEquipmentAnalysis();}catch(e){if(fresh(t))error('ea-message',e);}}
+async function loadEquipmentAnalysis(){const t=token('ea');msg('ea-message','Running analysis...');try{const result=await api('/analytics/equipment',{query:{...analysisDates('ea'),groupBy:val('ea-group'),categoryId:val('ea-category'),locationId:val('ea-location')}});if(!fresh(t))return;$('capacity-note').textContent=result.capacityDefinition||'';table('ea-body',8,result.rows,r=>[r.groupName,r.equipmentCount,r.reservationCount,hours(r.reservedHours),hours(r.completedHours),hours(r.capacityHours),percent(r.utilizationRate),percent(r.reservedUtilizationRate)]);chart('ea-chart',result.rows,'completedHours','Completed reservation hours');msg('ea-message',`${result.rows.length} group(s) · ${result.startDate} to ${result.endDate}`,'success');}catch(e){if(fresh(t)){empty('ea-body',8,'No results displayed.');$('ea-chart').replaceChildren();$('capacity-note').textContent='';error('ea-message',e);}}}
+async function loadUserAnalysis(){const t=token('ua');msg('ua-message','Running analysis...');try{const result=await api('/analytics/users',{query:{...analysisDates('ua'),groupBy:val('ua-group'),role:val('ua-role'),userId:val('ua-user')}});if(!fresh(t))return;table('ua-body',6,result.rows,r=>[r.groupName,r.role,r.userCount,r.reservationCount,r.cancelledCount,hours(r.totalReservedHours)]);chart('ua-chart',result.rows,'totalReservedHours','Reserved hours (excluding cancelled reservations)');msg('ua-message',`${result.rows.length} group(s) · ${result.startDate} to ${result.endDate}`,'success');}catch(e){if(fresh(t)){empty('ua-body',6,'No results displayed.');$('ua-chart').replaceChildren();error('ua-message',e);}}}
+bind('equipment-analysis-form',loadEquipmentAnalysis);bind('user-analysis-form',loadUserAnalysis);
+// Optional ML models: render only actual backend results; 503 remains visible.
+async function loadPredictionsPage(){const t=token('predpage');try{const [refs,eq]=await Promise.all([lookup(),list('/equipment')]);if(!fresh(t))return;options('demand-category',refs.categories,'Select category');options('risk-equipment',equipmentOptions(eq),'All equipment');}catch(e){if(fresh(t))error('demand-message',e);}}
+bind('demand-form',async()=>{const t=token('demand');msg('demand-message','Loading forecast...');try{const days=Number(val('demand-days'));if(!Number.isInteger(days)||days<1||days>7)throw new Error('Choose 1–7 days.');const rows=await list('/predictions/demand',{categoryId:numberId(val('demand-category')),days});if(!fresh(t))return;table('demand-body',5,rows,r=>[r.date,r.categoryId,hours(r.predictedHours),hours(r.capacityHours),percent(r.predictedUtilization)]);msg('demand-message',`${rows.length} forecast row(s).`,'success');}catch(e){if(fresh(t)){empty('demand-body',5,'Forecast unavailable.');error('demand-message',e);}}});
+bind('risk-form',async()=>{const t=token('risk');msg('risk-message','Loading predictions...');try{const rows=await list('/predictions/maintenance',{equipmentId:val('risk-equipment')});if(!fresh(t))return;table('risk-body',5,rows,r=>[r.equipmentId,percent(r.maintenanceProb),badge(r.riskLevel),r.windowStart,r.windowEnd]);msg('risk-message',`${rows.length} prediction(s).`,'success');}catch(e){if(fresh(t)){empty('risk-body',5,'Predictions unavailable.');error('risk-message',e);}}});
+(async function initialize(){try{setIdentity(await api('/me'));}catch(e){setIdentity(null);if(e.status!==401)msg('login-message',e.message,'error');}await showPage('dashboard');})();

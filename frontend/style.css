@@ -1,0 +1,307 @@
+
+/* Global Styles */
+
+:root {
+    --primary: #4f2683;
+    --primary-light: #f3eef9;
+    --sidebar: #27183e;
+    --background: #f5f6fa;
+    --white: #ffffff;
+    --text: #252438;
+    --muted: #777386;
+    --border: #e5e3ec;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    background: var(--background);
+    color: var(--text);
+    line-height: 1.5;
+}
+
+button {
+    font: inherit;
+    cursor: pointer;
+}
+
+button:focus-visible {
+    outline: 3px solid #a78bda;
+    outline-offset: 3px;
+}
+
+/* Sidebar */
+
+.sidebar {
+    width: 245px;
+    height: 100vh;
+    position: fixed;
+    top: 0;
+    left: 0;
+    background: var(--sidebar);
+    color: white;
+    display: flex;
+    flex-direction: column;
+    padding: 25px 15px;
+    overflow-y: auto;
+}
+
+.logo {
+    padding: 0 12px 25px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.logo h2 {
+    font-size: 25px;
+    letter-spacing: -0.5px;
+}
+
+.logo p {
+    font-size: 13px;
+    color: #bdb0d0;
+}
+
+.navigation {
+    margin-top: 20px;
+}
+
+.nav-label {
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    color: #a99abc;
+    margin: 22px 12px 8px;
+}
+
+.nav-item {
+    display: block;
+    width: 100%;
+    padding: 12px 14px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: #ded4ec;
+    text-align: left;
+    font-size: 14px;
+    margin-bottom: 4px;
+    transition: background 0.2s;
+}
+
+.nav-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.nav-item.active {
+    background: #65429c;
+    color: white;
+    font-weight: bold;
+}
+
+.sidebar-footer {
+    margin-top: auto;
+    padding: 20px 12px 0;
+    color: #bdb0d0;
+    font-size: 12px;
+}
+
+/* Main Content */
+
+.main-content {
+    margin-left: 245px;
+    min-height: 100vh;
+}
+
+.header {
+    min-height: 70px;
+    padding: 15px 30px;
+    background: white;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+}
+
+.header h3 {
+    font-size: 18px;
+}
+
+.university-name {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.content {
+    padding: 32px;
+}
+
+/* Page Navigation */
+
+.page {
+    display: none;
+}
+
+.page.active {
+    display: block;
+}
+
+.page-heading {
+    margin-bottom: 25px;
+}
+
+.page-heading h1 {
+    font-size: 30px;
+    letter-spacing: -0.6px;
+    margin-bottom: 7px;
+}
+
+.page-heading p {
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.demo-notice {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 12px;
+}
+
+/* Statistics Cards */
+
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
+    margin-bottom: 28px;
+}
+
+.stat-card {
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 3px 10px rgba(30, 20, 50, 0.03);
+}
+
+.stat-card p {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 12px;
+}
+
+.stat-card h2 {
+    font-size: 34px;
+    color: var(--primary);
+}
+
+.stat-card h2.green {
+    color: #16865f;
+}
+
+.stat-card h2.orange {
+    color: #c47e19;
+}
+
+/* Content Panels */
+
+.panel {
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 25px;
+    margin-bottom: 24px;
+}
+
+.panel h2 {
+    font-size: 19px;
+    margin-bottom: 20px;
+}
+
+.panel > p {
+    color: var(--muted);
+}
+
+/* Quick Actions */
+
+.actions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.action-card {
+    background: #faf8fd;
+    border: 1px solid #e9e0f3;
+    border-radius: 9px;
+    padding: 22px;
+    text-align: left;
+    transition: 0.2s;
+}
+
+.action-card:hover {
+    background: var(--primary-light);
+    border-color: var(--primary);
+    transform: translateY(-2px);
+}
+
+.action-card h3 {
+    font-size: 16px;
+    color: var(--primary);
+    margin-bottom: 7px;
+}
+
+.action-card p {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+/* Responsive Design */
+
+@media (max-width: 1100px) {
+    .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .sidebar {
+        position: static;
+        width: 100%;
+        height: auto;
+    }
+
+    .main-content {
+        margin-left: 0;
+    }
+
+    .content {
+        padding: 20px;
+    }
+
+    .actions-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .header {
+        padding: 15px 20px;
+    }
+
+    .sidebar-footer {
+        margin-top: 15px;
+    }
+}
+
+@media (max-width: 450px) {
+    .stats-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .university-name {
+        display: none;
+    }
+}

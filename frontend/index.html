@@ -1,0 +1,259 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Makerspace Reservation System</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+
+        <div class="logo">
+            <h2>Makerspace</h2>
+            <p>Reservation System</p>
+        </div>
+
+        <nav class="navigation">
+
+            <p class="nav-label">GENERAL</p>
+
+            <button class="nav-item active" data-page="dashboard">
+                Dashboard
+            </button>
+
+            <p class="nav-label">USER WORKSPACE</p>
+
+            <button class="nav-item" data-page="equipment">
+                Equipment Search
+            </button>
+
+            <button class="nav-item" data-page="booking">
+                Book Equipment
+            </button>
+
+            <button class="nav-item" data-page="reservations">
+                My Reservations
+            </button>
+
+            <p class="nav-label">ADMINISTRATION</p>
+
+            <button class="nav-item" data-page="users">
+                User Management
+            </button>
+
+            <button class="nav-item" data-page="maintenance">
+                Maintenance
+            </button>
+
+            <button class="nav-item" data-page="equipment-analytics">
+                Equipment Analytics
+            </button>
+
+            <button class="nav-item" data-page="user-analytics">
+                User Analytics
+            </button>
+
+        </nav>
+
+        <div class="sidebar-footer">
+            <p>ECE 9014 · Group 4</p>
+            <p>Western University</p>
+        </div>
+
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+
+        <!-- Header -->
+        <header class="header">
+            <h3 id="page-title">Dashboard</h3>
+            <span class="university-name">Western University</span>
+        </header>
+
+        <div class="content">
+
+            <!-- Dashboard Page -->
+            <section id="dashboard" class="page active">
+
+                <div class="page-heading">
+                    <h1>Welcome to Makerspace</h1>
+                    <p>
+                        Manage laboratory equipment, reservations,
+                        and maintenance records.
+                    </p>
+                </div>
+
+                <p class="demo-notice">
+                    Preview mode — displaying sample data.
+                </p>
+
+                <!-- Statistics Cards -->
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+                        <p>Total Equipment</p>
+                        <h2 id="total-equipment">8</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Available Equipment</p>
+                        <h2 id="available-equipment" class="green">6</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Under Maintenance</p>
+                        <h2 id="maintenance-equipment" class="orange">2</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Total Reservations</p>
+                        <h2 id="total-reservations">8</h2>
+                    </div>
+
+                </div>
+
+                <!-- Quick Actions -->
+                <div class="panel">
+
+                    <h2>Quick Actions</h2>
+
+                    <div class="actions-grid">
+
+                        <button class="action-card" data-page="equipment">
+                            <h3>Search Equipment</h3>
+                            <p>Find available laboratory equipment.</p>
+                        </button>
+
+                        <button class="action-card" data-page="booking">
+                            <h3>Book Equipment</h3>
+                            <p>Create a new equipment reservation.</p>
+                        </button>
+
+                        <button class="action-card" data-page="reservations">
+                            <h3>My Reservations</h3>
+                            <p>View and manage your bookings.</p>
+                        </button>
+
+                        <button class="action-card" data-page="equipment-analytics">
+                            <h3>View Analytics</h3>
+                            <p>Explore equipment utilization.</p>
+                        </button>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- Equipment Search Page -->
+            <section id="equipment" class="page">
+
+                <div class="page-heading">
+                    <h1>Equipment Search</h1>
+                    <p>Search and filter laboratory equipment.</p>
+                </div>
+
+                <div class="panel">
+                    <p>Equipment search will be implemented here.</p>
+                </div>
+
+            </section>
+
+            <!-- Equipment Booking Page -->
+            <section id="booking" class="page">
+
+                <div class="page-heading">
+                    <h1>Book Equipment</h1>
+                    <p>Create a new equipment reservation.</p>
+                </div>
+
+                <div class="panel">
+                    <p>Reservation form will be implemented here.</p>
+                </div>
+
+            </section>
+
+            <!-- Reservation Management Page -->
+            <section id="reservations" class="page">
+
+                <div class="page-heading">
+                    <h1>My Reservations</h1>
+                    <p>View, modify, and cancel reservations.</p>
+                </div>
+
+                <div class="panel">
+                    <p>Reservation records will be displayed here.</p>
+                </div>
+
+            </section>
+
+            <!-- User Management Page -->
+            <section id="users" class="page">
+
+                <div class="page-heading">
+                    <h1>User Management</h1>
+                    <p>Register, view, and update user information.</p>
+                </div>
+
+                <div class="panel">
+                    <p>User management will be implemented here.</p>
+                </div>
+
+            </section>
+
+            <!-- Maintenance Page -->
+            <section id="maintenance" class="page">
+
+                <div class="page-heading">
+                    <h1>Maintenance Management</h1>
+                    <p>Create and manage equipment maintenance records.</p>
+                </div>
+
+                <div class="panel">
+                    <p>Maintenance records will be displayed here.</p>
+                </div>
+
+            </section>
+
+            <!-- Equipment Analytics Page -->
+            <section id="equipment-analytics" class="page">
+
+                <div class="page-heading">
+                    <h1>Equipment Utilization Analysis</h1>
+                    <p>Analyze equipment usage and reservation trends.</p>
+                </div>
+
+                <div class="panel">
+                    <p>Equipment analytics will be displayed here.</p>
+                </div>
+
+            </section>
+
+            <!-- User Analytics Page -->
+            <section id="user-analytics" class="page">
+
+                <div class="page-heading">
+                    <h1>User Activity Analysis</h1>
+                    <p>Analyze reservation counts and total reserved hours.</p>
+                </div>
+
+                <div class="panel">
+                    <p>User activity statistics will be displayed here.</p>
+                </div>
+
+            </section>
+
+        </div>
+
+    </main>
+
+    <script src="script.js"></script>
+
+</body>
+</html>

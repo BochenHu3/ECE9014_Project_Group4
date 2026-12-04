@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,254 +5,109 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Makerspace Reservation System</title>
     <link rel="stylesheet" href="style.css">
+    <script src="script.js" defer></script>
 </head>
-
 <body>
-
-    <!-- Sidebar -->
     <aside class="sidebar">
-
         <div class="logo">
-            <h2>Makerspace</h2>
-            <p>Reservation System</p>
+            <div class="brand-mark" aria-hidden="true">M</div>
+            <div><h2>Makerspace</h2><p>Reservation System</p></div>
         </div>
-
-        <nav class="navigation">
-
+        <nav class="navigation" aria-label="Main navigation">
             <p class="nav-label">GENERAL</p>
-
-            <button class="nav-item active" data-page="dashboard">
-                Dashboard
-            </button>
-
+            <button class="nav-item active" data-page="dashboard" aria-current="page">Dashboard</button>
             <p class="nav-label">USER WORKSPACE</p>
-
-            <button class="nav-item" data-page="equipment">
-                Equipment Search
-            </button>
-
-            <button class="nav-item" data-page="booking">
-                Book Equipment
-            </button>
-
-            <button class="nav-item" data-page="reservations">
-                My Reservations
-            </button>
-
+            <button class="nav-item" data-page="equipment">Equipment Search</button>
+            <button class="nav-item" data-page="booking">Book Equipment</button>
+            <button class="nav-item" data-page="reservations">Reservations</button>
             <p class="nav-label">ADMINISTRATION</p>
-
-            <button class="nav-item" data-page="users">
-                User Management
-            </button>
-
-            <button class="nav-item" data-page="maintenance">
-                Maintenance
-            </button>
-
-            <button class="nav-item" data-page="equipment-analytics">
-                Equipment Analytics
-            </button>
-
-            <button class="nav-item" data-page="user-analytics">
-                User Analytics
-            </button>
-
+            <button class="nav-item" data-page="users">User Management <span class="nav-soon">Soon</span></button>
+            <button class="nav-item" data-page="maintenance">Maintenance <span class="nav-soon">Soon</span></button>
+            <button class="nav-item" data-page="equipment-analytics">Equipment Analytics <span class="nav-soon">Soon</span></button>
+            <button class="nav-item" data-page="user-analytics">User Analytics <span class="nav-soon">Soon</span></button>
         </nav>
-
-        <div class="sidebar-footer">
-            <p>ECE 9014 · Group 4</p>
-            <p>Western University</p>
-        </div>
-
+        <div class="sidebar-footer"><p>ECE 9014 · Group 4</p><p>Western University</p></div>
     </aside>
-
-    <!-- Main Content -->
     <main class="main-content">
-
-        <!-- Header -->
         <header class="header">
             <h3 id="page-title">Dashboard</h3>
             <span class="university-name">Western University</span>
         </header>
-
         <div class="content">
-
-            <!-- Dashboard Page -->
             <section id="dashboard" class="page active">
-
-                <div class="page-heading">
-                    <h1>Welcome to Makerspace</h1>
-                    <p>
-                        Manage laboratory equipment, reservations,
-                        and maintenance records.
-                    </p>
+                <div class="page-heading heading-row">
+                    <div><h1>Welcome to Makerspace</h1><p>Manage laboratory equipment and reservations.</p></div>
+                    <button type="button" id="refresh-dashboard" class="btn-secondary">Refresh data</button>
                 </div>
-
-                <p class="demo-notice">
-                    Preview mode — displaying sample data.
-                </p>
-
-                <!-- Statistics Cards -->
+                <p id="dashboard-message" class="message info" role="status">Connecting to database...</p>
                 <div class="stats-grid">
-
-                    <div class="stat-card">
-                        <p>Total Equipment</p>
-                        <h2 id="total-equipment">8</h2>
-                    </div>
-
-                    <div class="stat-card">
-                        <p>Available Equipment</p>
-                        <h2 id="available-equipment" class="green">6</h2>
-                    </div>
-
-                    <div class="stat-card">
-                        <p>Under Maintenance</p>
-                        <h2 id="maintenance-equipment" class="orange">2</h2>
-                    </div>
-
-                    <div class="stat-card">
-                        <p>Total Reservations</p>
-                        <h2 id="total-reservations">8</h2>
-                    </div>
-
+                    <div class="stat-card"><p>Total Equipment</p><h2 id="total-equipment">—</h2></div>
+                    <div class="stat-card"><p>Available Equipment</p><h2 id="available-equipment" class="green">—</h2></div>
+                    <div class="stat-card"><p>Under Maintenance</p><h2 id="maintenance-equipment" class="orange">—</h2></div>
+                    <div class="stat-card"><p>Total Reservations</p><h2 id="total-reservations">—</h2></div>
                 </div>
-
-                <!-- Quick Actions -->
                 <div class="panel">
-
                     <h2>Quick Actions</h2>
-
                     <div class="actions-grid">
-
-                        <button class="action-card" data-page="equipment">
-                            <h3>Search Equipment</h3>
-                            <p>Find available laboratory equipment.</p>
-                        </button>
-
-                        <button class="action-card" data-page="booking">
-                            <h3>Book Equipment</h3>
-                            <p>Create a new equipment reservation.</p>
-                        </button>
-
-                        <button class="action-card" data-page="reservations">
-                            <h3>My Reservations</h3>
-                            <p>View and manage your bookings.</p>
-                        </button>
-
-                        <button class="action-card" data-page="equipment-analytics">
-                            <h3>View Analytics</h3>
-                            <p>Explore equipment utilization.</p>
-                        </button>
-
+                        <button class="action-card" data-page="equipment"><strong>Search Equipment</strong><span>Find laboratory equipment and check availability.</span></button>
+                        <button class="action-card" data-page="booking"><strong>Book Equipment</strong><span>Create a new equipment reservation.</span></button>
+                        <button class="action-card" data-page="reservations"><strong>View Reservations</strong><span>Search and view booking records.</span></button>
                     </div>
-
                 </div>
-
+                <div class="panel note-panel"><h2>Development status</h2><p>Local demo: equipment search, booking and reservation listing are connected to the Flask API. User authentication, reservation changes, maintenance management and analytics are pending backend integration.</p></div>
             </section>
-
-            <!-- Equipment Search Page -->
-            <section id="equipment" class="page">
-
-                <div class="page-heading">
-                    <h1>Equipment Search</h1>
-                    <p>Search and filter laboratory equipment.</p>
-                </div>
-
+            <section id="equipment" class="page" hidden>
+                <div class="page-heading"><h1>Equipment Search</h1><p>Search for equipment and check availability for a specific time window.</p></div>
                 <div class="panel">
-                    <p>Equipment search will be implemented here.</p>
+                    <form id="equipment-search-form">
+                        <div class="form-grid">
+                            <div class="form-group"><label for="search-name">Equipment Name</label><input id="search-name" type="search" placeholder="e.g. Printer"></div>
+                            <div class="form-group"><label for="search-category">Category</label><select id="search-category"><option value="">All Categories</option></select></div>
+                            <div class="form-group"><label for="search-location">Location</label><select id="search-location"><option value="">All Locations</option></select></div>
+                            <div class="form-group"><label for="search-status">Status</label><select id="search-status"><option value="">All Statuses</option></select></div>
+                            <div class="form-group"><label for="search-start">Available From</label><input id="search-start" type="datetime-local" min="1000-01-01T00:00" max="9999-12-31T23:59"></div>
+                            <div class="form-group"><label for="search-end">Available Until</label><input id="search-end" type="datetime-local" min="1000-01-01T00:00" max="9999-12-31T23:59"></div>
+                        </div>
+                        <p class="helper-text">All times are London, Ontario local time. Leave both time fields empty to search without checking a specific time interval. Status describes the current equipment state.</p>
+                        <div class="button-group"><button type="submit" class="btn-primary">Search Equipment</button><button type="reset" class="btn-secondary">Reset Filters</button></div>
+                    </form>
+                    <p id="equipment-message" class="message" role="status" hidden></p>
                 </div>
-
+                <div class="panel"><h2>Equipment Results</h2><div class="table-wrapper"><table class="data-table"><thead><tr><th>ID</th><th>Equipment Name</th><th>Category</th><th>Location</th><th>Status</th><th>Action</th></tr></thead><tbody id="equipment-table-body"></tbody></table></div></div>
             </section>
-
-            <!-- Equipment Booking Page -->
-            <section id="booking" class="page">
-
-                <div class="page-heading">
-                    <h1>Book Equipment</h1>
-                    <p>Create a new equipment reservation.</p>
+            <section id="booking" class="page" hidden>
+                <div class="page-heading"><h1>Book Equipment</h1><p>Create a reservation in the makerspace database.</p></div>
+                <div class="panel"><h2>Reservation Form</h2>
+                    <form id="booking-form">
+                        <div class="form-grid">
+                            <div class="form-group"><label for="booking-user">User ID</label><input id="booking-user" type="number" min="1" max="2147483647" step="1" required placeholder="Enter an existing user ID"><small>Demo only: login and user-list APIs are not yet integrated.</small></div>
+                            <div class="form-group"><label for="booking-equipment">Equipment</label><select id="booking-equipment" required><option value="">Select equipment</option></select></div>
+                            <div class="form-group"><label for="booking-start">Start Time</label><input id="booking-start" type="datetime-local" min="1000-01-01T00:00" max="9999-12-31T23:59" required></div>
+                            <div class="form-group"><label for="booking-end">End Time</label><input id="booking-end" type="datetime-local" min="1000-01-01T00:00" max="9999-12-31T23:59" required></div>
+                        </div>
+                        <p class="helper-text">All times are London, Ontario local time. The backend validates user and equipment IDs, overlapping reservations and maintenance conflicts.</p>
+                        <button type="submit" class="btn-primary">Confirm Reservation</button>
+                    </form>
+                    <p id="booking-message" class="message" role="status" hidden></p>
+                    <div id="booking-result" class="booking-result" hidden><h3>Reservation Created</h3><div id="booking-result-content"></div><button type="button" id="view-booking-btn" class="btn-secondary">View Reservations</button></div>
                 </div>
-
+            </section>
+            <section id="reservations" class="page" hidden>
+                <div class="page-heading"><h1>Reservations</h1><p>View equipment reservations and booking history.</p></div>
                 <div class="panel">
-                    <p>Reservation form will be implemented here.</p>
+                    <form id="reservation-filter-form"><div class="form-grid">
+                        <div class="form-group"><label for="reservation-user">Filter by User ID</label><input id="reservation-user" type="number" min="1" max="2147483647" step="1" placeholder="All users"></div>
+                        <div class="form-group"><label for="reservation-status">Reservation Status</label><select id="reservation-status"><option value="">All Statuses</option><option>Confirmed</option><option>Pending</option><option>Completed</option><option>Cancelled</option></select></div>
+                    </div><div class="button-group"><button type="submit" class="btn-primary">Search Reservations</button><button type="reset" class="btn-secondary">Reset Filters</button></div></form>
+                    <p id="reservation-message" class="message" role="status" hidden></p>
                 </div>
-
+                <div class="panel"><h2>Reservation Records</h2><div class="table-wrapper"><table class="data-table"><thead><tr><th>Reservation ID</th><th>User ID</th><th>Equipment</th><th>Start Time</th><th>End Time</th><th>Status</th></tr></thead><tbody id="reservation-table-body"></tbody></table></div><p class="helper-text">Local demo: filtering by User ID is not authentication. Editing and cancellation await backend APIs.</p></div>
             </section>
-
-            <!-- Reservation Management Page -->
-            <section id="reservations" class="page">
-
-                <div class="page-heading">
-                    <h1>My Reservations</h1>
-                    <p>View, modify, and cancel reservations.</p>
-                </div>
-
-                <div class="panel">
-                    <p>Reservation records will be displayed here.</p>
-                </div>
-
-            </section>
-
-            <!-- User Management Page -->
-            <section id="users" class="page">
-
-                <div class="page-heading">
-                    <h1>User Management</h1>
-                    <p>Register, view, and update user information.</p>
-                </div>
-
-                <div class="panel">
-                    <p>User management will be implemented here.</p>
-                </div>
-
-            </section>
-
-            <!-- Maintenance Page -->
-            <section id="maintenance" class="page">
-
-                <div class="page-heading">
-                    <h1>Maintenance Management</h1>
-                    <p>Create and manage equipment maintenance records.</p>
-                </div>
-
-                <div class="panel">
-                    <p>Maintenance records will be displayed here.</p>
-                </div>
-
-            </section>
-
-            <!-- Equipment Analytics Page -->
-            <section id="equipment-analytics" class="page">
-
-                <div class="page-heading">
-                    <h1>Equipment Utilization Analysis</h1>
-                    <p>Analyze equipment usage and reservation trends.</p>
-                </div>
-
-                <div class="panel">
-                    <p>Equipment analytics will be displayed here.</p>
-                </div>
-
-            </section>
-
-            <!-- User Analytics Page -->
-            <section id="user-analytics" class="page">
-
-                <div class="page-heading">
-                    <h1>User Activity Analysis</h1>
-                    <p>Analyze reservation counts and total reserved hours.</p>
-                </div>
-
-                <div class="panel">
-                    <p>User activity statistics will be displayed here.</p>
-                </div>
-
-            </section>
-
+            <section id="users" class="page" hidden><div class="page-heading"><h1>User Management</h1><p>Register, view and update user information.</p></div><div class="panel placeholder"><span class="pending-tag">Pending integration</span><h2>User management</h2><p>Awaiting user-list, registration and update APIs, plus authentication.</p></div></section>
+            <section id="maintenance" class="page" hidden><div class="page-heading"><h1>Maintenance Management</h1><p>Create and manage equipment maintenance records.</p></div><div class="panel placeholder"><span class="pending-tag">Pending integration</span><h2>Maintenance records</h2><p>Awaiting APIs to list, create and update maintenance records.</p></div></section>
+            <section id="equipment-analytics" class="page" hidden><div class="page-heading"><h1>Equipment Utilization Analysis</h1><p>Analyze equipment usage and reservation trends.</p></div><div class="panel placeholder"><span class="pending-tag">Pending integration</span><h2>Equipment analytics</h2><p>Awaiting utilization queries and backend endpoints.</p></div></section>
+            <section id="user-analytics" class="page" hidden><div class="page-heading"><h1>User Activity Analysis</h1><p>Analyze reservation counts and total reserved hours.</p></div><div class="panel placeholder"><span class="pending-tag">Pending integration</span><h2>User analytics</h2><p>Awaiting user activity aggregation endpoints.</p></div></section>
         </div>
-
     </main>
-
-    <script src="script.js"></script>
-
 </body>
 </html>

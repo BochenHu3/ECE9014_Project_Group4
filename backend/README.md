@@ -18,6 +18,7 @@ Set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` in the environ
 |---|---|---|
 | `GET /api/equipment` | Optional `name`, `categoryId`, `locationId`, and paired `startTime`/`endTime` | `200` with a JSON array of equipment records. Each record includes `equipmentId`, `equipmentName`, `equipmentStatus`, `categoryId`, `categoryName`, `locationId`, `buildingName`, and `roomNumber`. Supplying a time range returns equipment available for that interval. |
 | `GET /api/reservations` | Optional `userId` | `200` with a JSON array of reservations, sorted by start time. Each includes `reservationId`, `userId`, `equipmentId`, `equipmentName`, `startTime`, `endTime`, and `reservationStatus`. |
+| `GET /api/reservations/<reservationId>/cancellation-risk` | Existing reservation ID | `200` with `reservationId`, `cancelProb` (0–1), and `riskLevel` (`Low`, `Medium`, or `High`). |
 | `POST /api/reservations` | JSON body with `userId`, `equipmentId`, `startTime`, and `endTime` | `201` with the saved reservation fields, including `reservationId` and `reservationStatus`. |
 
 ```sh
@@ -31,3 +32,20 @@ curl -X POST 'http://127.0.0.1:5001/api/reservations' \
 Use London, Ontario local wall time in `YYYY-MM-DDTHH:MM:SS` format. Times are stored in MySQL `DATETIME`. One interval may start when another ends. New bookings start as `Confirmed`. `Pending` and `Confirmed` bookings block overlapping requests. Maintenance records with a status other than `Completed` block their time window. An empty maintenance end time leaves that window open. Booking also requires the equipment to have status `Available`.
 
 Errors contain `error.code` and `error.message`. Examples include `invalid_request` (`400`), `user_not_found` or `equipment_not_found` (`404`), and `reservation_conflict`, `maintenance_conflict`, or `equipment_unavailable` (`409`). This local development API uses sample user IDs. User authentication, authorization, and reservation changes are later milestones.
+
+## Enable cancellation predictions
+
+Use a virtual environment created with Python 3.10+ for the ML dependencies. Install both requirements files in that environment. Follow the [ML setup](../ml/README.md) on a separate development database if you need to load the synthetic training dataset. For this endpoint, apply `database/04_cancel_features.sql` and train only the cancellation model. The SQL setup scripts select the `makerspace` schema, so use a separate MySQL instance if you need to keep your current `makerspace` data. On macOS, the training script requires `libomp` for XGBoost.
+
+```sh
+.venv/bin/python -m pip install -r backend/requirements.txt -r ml/requirements.txt
+.venv/bin/python ml/train_cancel.py
+```
+
+Start the backend with the same database configuration. Send a request using an ID from your reservation list.
+
+```sh
+curl 'http://127.0.0.1:5001/api/reservations/8393/cancellation-risk'
+```
+
+An unknown ID returns `404 reservation_not_found`. A missing model returns `503 model_not_trained`, and missing ML dependencies return `503 prediction_unavailable`. The equipment and booking endpoints can run without the trained model. Restart Flask after retraining to load the new model.

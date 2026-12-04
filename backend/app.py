@@ -2,7 +2,7 @@ import os
 from datetime import datetime
 
 import pymysql
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, session
 from pymysql.cursors import DictCursor
 from werkzeug.exceptions import HTTPException
 
@@ -17,10 +17,19 @@ app.config.update(
     DB_PASSWORD=os.getenv("DB_PASSWORD", ""),
     DB_NAME=os.getenv("DB_NAME", "makerspace"),
     FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN"),
+    SECRET_KEY=os.getenv("FLASK_SECRET_KEY"),
+    SESSION_COOKIE_SAMESITE="Lax",
     MAX_CONTENT_LENGTH=16 * 1024,
 )
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
+RESERVATION_FIELDS = """
+    SELECT ReservationID AS reservationId, UserID AS userId, r.EquipmentID AS equipmentId,
+           e.EquipmentName AS equipmentName, StartTime AS startTime, EndTime AS endTime,
+           ReservationStatus AS reservationStatus
+    FROM Reservation AS r
+    JOIN Equipment AS e ON e.EquipmentID = r.EquipmentID
+"""
 
 RESERVATION_CONFLICT = """
     SELECT 1 FROM Reservation
@@ -51,6 +60,31 @@ def error_response(code, message, status):
     return jsonify(error={"code": code, "message": message}), status
 
 
+def serialize_reservation(reservation):
+    return {
+        **reservation,
+        "startTime": reservation["startTime"].isoformat(timespec="seconds"),
+        "endTime": reservation["endTime"].isoformat(timespec="seconds"),
+    }
+
+
+def is_admin(cursor):
+    # Login must set user_id in the signed session after verifying the user.
+    user_id = session.get("user_id")
+    if type(user_id) is not int or not 0 < user_id <= 2147483647:
+        return False
+
+    cursor.execute("SELECT Role FROM `User` WHERE UserID = %s", (user_id,))
+    user = cursor.fetchone()
+    return user is not None and user["Role"].strip().casefold() in {"admin", "administrator"}
+
+
+def uncached_json(data):
+    response = jsonify(data)
+    response.cache_control.no_store = True
+    return response
+
+
 @app.errorhandler(HTTPException)
 def handle_http_error(error):
     response = error.get_response()
@@ -74,6 +108,7 @@ def allow_frontend_origin(response):
         response.vary.add("Origin")
         if request.headers.get("Origin") == origin:
             response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return response
@@ -155,22 +190,58 @@ def list_reservations():
 
     with connect_database() as connection, connection.cursor() as cursor:
         cursor.execute(
-            """
-            SELECT ReservationID AS reservationId, UserID AS userId, r.EquipmentID AS equipmentId,
-                   e.EquipmentName AS equipmentName, StartTime AS startTime, EndTime AS endTime,
-                   ReservationStatus AS reservationStatus
-            FROM Reservation AS r
-            JOIN Equipment AS e ON e.EquipmentID = r.EquipmentID
+            RESERVATION_FIELDS + """
             WHERE (%s IS NULL OR UserID = %s)
             ORDER BY StartTime, ReservationID
             """,
             (user_id, user_id),
         )
         reservations = cursor.fetchall()
-    for reservation in reservations:
-        reservation["startTime"] = reservation["startTime"].isoformat(timespec="seconds")
-        reservation["endTime"] = reservation["endTime"].isoformat(timespec="seconds")
-    return jsonify(reservations)
+    return jsonify([serialize_reservation(row) for row in reservations])
+
+
+@app.get("/api/reservations/<int:reservation_id>")
+def reservation_detail(reservation_id):
+    if not 0 < reservation_id <= 2147483647:
+        return error_response("invalid_request", "reservationId must be a positive integer ID.", 400)
+
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(RESERVATION_FIELDS + " WHERE ReservationID = %s", (reservation_id,))
+        reservation = cursor.fetchone()
+        if reservation is None:
+            return error_response("reservation_not_found", "Reservation does not exist.", 404)
+
+        result = serialize_reservation(reservation)
+        if is_admin(cursor):
+            prediction, _ = cancellation_prediction(cursor, reservation_id)
+            result["cancellationRisk"] = prediction
+    return uncached_json(result)
+
+
+def cancellation_prediction(cursor, reservation_id):
+    try:
+        cursor.execute(queries.CANCEL_BY_ID, (reservation_id,))
+    except pymysql.err.ProgrammingError as error:
+        if error.args[0] != 1146:
+            raise
+        app.logger.warning("Cancellation prediction SQL view is unavailable")
+        return None, ("prediction_unavailable", "Apply the cancellation features SQL script.", 503)
+
+    features = cursor.fetchone()
+    if features is None:
+        return None, ("reservation_not_found", "Reservation does not exist.", 404)
+
+    # Load the optional ML runtime only when serving a prediction.
+    try:
+        from ml.predictor import ModelNotTrainedError, predict_cancel
+    except ImportError:
+        app.logger.exception("Could not import the cancellation predictor")
+        return None, ("prediction_unavailable", "Install the ML dependencies.", 503)
+
+    try:
+        return predict_cancel(features), None
+    except ModelNotTrainedError:
+        return None, ("model_not_trained", "Train the cancellation model before requesting a prediction.", 503)
 
 
 @app.get("/api/reservations/<int:reservation_id>/cancellation-risk")
@@ -179,22 +250,12 @@ def reservation_cancellation_risk(reservation_id):
         return error_response("invalid_request", "reservationId must be a positive integer ID.", 400)
 
     with connect_database() as connection, connection.cursor() as cursor:
-        cursor.execute(queries.CANCEL_BY_ID, (reservation_id,))
-        reservation = cursor.fetchone()
-    if reservation is None:
-        return error_response("reservation_not_found", "Reservation does not exist.", 404)
-
-    # Load the optional ML runtime only when serving a prediction.
-    try:
-        from ml.predictor import ModelNotTrainedError, predict_cancel
-    except ImportError:
-        app.logger.exception("Could not import the cancellation predictor")
-        return error_response("prediction_unavailable", "Install the ML dependencies.", 503)
-
-    try:
-        return jsonify(predict_cancel(reservation))
-    except ModelNotTrainedError:
-        return error_response("model_not_trained", "Train the cancellation model before requesting a prediction.", 503)
+        if not is_admin(cursor):
+            return error_response("admin_required", "Administrator access is required.", 403)
+        prediction, failure = cancellation_prediction(cursor, reservation_id)
+    if failure is not None:
+        return error_response(*failure)
+    return uncached_json(prediction)
 
 
 @app.post("/api/reservations")

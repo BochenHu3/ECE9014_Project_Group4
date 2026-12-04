@@ -1,5 +1,5 @@
 -- Daily demand per equipment category, for demand / utilization forecasting
--- (ml/train_demand.py, ml/service). Safe to re-run.
+-- (ml/train_demand.py, ml/predictor.py). Safe to re-run.
 USE makerspace;
 
 -- --------------------------------------------------------------------------

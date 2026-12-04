@@ -11,7 +11,7 @@ Pipeline
         test        date >= TEST_START               (final evaluation)
   4. Compare two naive baselines with Ridge regression and XGBoost.
   5. Save metrics to ml/results/demand_metrics.json; refit the chosen model on
-     all data and save it to ml/models/demand_model.joblib for the service.
+     all data and save it to ml/models/demand_model.joblib for ml/predictor.py.
 
 Run (inside the venv):
     .venv/bin/python ml/train_demand.py
@@ -30,14 +30,12 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sqlalchemy import create_engine
 from xgboost import XGBRegressor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cancel_features import DEFAULT_DB_URL
+from db import get_engine
 from demand_features import CAT_COLS, NUM_COLS, add_features, load_daily, postprocess
 
-DB_URL = os.environ.get("DB_URL", DEFAULT_DB_URL)
 DATA_START = date(2025, 9, 1)
 VAL_START = pd.Timestamp("2026-03-01")
 TEST_START = pd.Timestamp("2026-09-01")
@@ -78,7 +76,7 @@ def top_features(model, n=10):
 
 
 def main():
-    engine = create_engine(DB_URL)
+    engine = get_engine()
     cutoff = date.today()  # today is incomplete -> train on days before it
     daily = load_daily(engine, DATA_START, cutoff - timedelta(days=1))
     data = add_features(daily).dropna(subset=["roll28"]).reset_index(drop=True)

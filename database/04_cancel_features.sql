@@ -1,4 +1,4 @@
--- Feature view for reservation cancellation prediction (ml/train_cancel.py, ml/service).
+-- Feature view for reservation cancellation prediction (ml/train_cancel.py, ml/predictor.py).
 -- Safe to re-run (CREATE OR REPLACE).
 USE makerspace;
 

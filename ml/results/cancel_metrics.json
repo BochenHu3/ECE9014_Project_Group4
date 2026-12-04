@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-03T15:09:46",
+  "trained_at": "2026-12-03T19:12:03",
   "chosen": "logreg",
   "split": {
     "val_start": "2026-05-01",

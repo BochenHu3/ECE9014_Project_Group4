@@ -1,6 +1,6 @@
 """
 Feature logic for cancellation prediction, shared by training (train_cancel.py)
-and serving (service/app.py) so both compute features exactly the same way.
+and prediction (predictor.py) so both compute features exactly the same way.
 
 Raw features come from the SQL view v_cancel_features (database/04_cancel_features.sql).
 For a booking that is not in the database yet, new_booking_row() computes the
@@ -17,7 +17,6 @@ from sqlalchemy import text
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from generate_data import period  # academic calendar phase (known to the admins)
 
-DEFAULT_DB_URL = "mysql+pymysql://root:root@127.0.0.1:3306/makerspace"
 PRIOR_WEIGHT = 5  # pseudo-observations for smoothing a user's cancel rate
 
 CAT_COLS = ["Role", "CategoryID", "LocationID", "dow", "hour_bucket", "phase"]

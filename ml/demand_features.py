@@ -1,6 +1,6 @@
 """
 Feature logic for daily demand forecasting, shared by training (train_demand.py)
-and serving (service/app.py).
+and prediction (predictor.py).
 
 Target: completed reservation hours per (day, equipment category), from the SQL
 view v_demand_daily (database/05_demand_features.sql).

@@ -11,11 +11,11 @@ Pipeline
   4. Compare Logistic Regression (baseline) and XGBoost.
   5. Save metrics to ml/results/cancel_metrics.json; refit the chosen model on
      all labeled rows and save it to ml/models/cancel_model.joblib, which the
-     prediction service (ml/service/app.py) loads. Nothing is written to the DB.
+     prediction API (ml/predictor.py) loads. Nothing is written to the DB.
 
 Run (inside the venv):
     .venv/bin/python ml/train_cancel.py
-DB connection: env var DB_URL, default mysql+pymysql://root:root@127.0.0.1:3306/makerspace
+DB connection: DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME (same as backend), see db.py
 """
 
 import json
@@ -32,13 +32,12 @@ from sklearn.metrics import (average_precision_score, f1_score, precision_recall
                              precision_score, recall_score, roc_auc_score)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sqlalchemy import create_engine
 from xgboost import XGBClassifier
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cancel_features import CAT_COLS, DEFAULT_DB_URL, NUM_COLS, add_features, load_view
+from cancel_features import CAT_COLS, NUM_COLS, add_features, load_view
+from db import get_engine
 
-DB_URL = os.environ.get("DB_URL", DEFAULT_DB_URL)
 VAL_START = pd.Timestamp("2026-05-01")
 TEST_START = pd.Timestamp("2026-09-01")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,7 +95,7 @@ def top_features(model, n=10):
 # --------------------------------------------------------------------------
 
 def main():
-    engine = create_engine(DB_URL)
+    engine = get_engine()
     labeled = load_view(engine, "label IS NOT NULL")
     labeled["label"] = labeled["label"].astype(int)
 
@@ -145,7 +144,7 @@ def main():
     chosen = max(results, key=lambda k: results[k]["val_pr_auc"])
     print("\nChosen model (best validation PR-AUC): %s" % chosen)
 
-    # Final fit on all labeled data -> the model the service will use
+    # Final fit on all labeled data -> the model ml/predictor.py will use
     base = labeled["label"].mean()
     X_all = add_features(labeled, base)
     final = make_models()[chosen].fit(X_all, X_all["label"])

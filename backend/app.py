@@ -6,6 +6,8 @@ from flask import Flask, jsonify, request
 from pymysql.cursors import DictCursor
 from werkzeug.exceptions import HTTPException
 
+from ml import queries
+
 
 app = Flask(__name__)
 app.config.update(
@@ -169,6 +171,30 @@ def list_reservations():
         reservation["startTime"] = reservation["startTime"].isoformat(timespec="seconds")
         reservation["endTime"] = reservation["endTime"].isoformat(timespec="seconds")
     return jsonify(reservations)
+
+
+@app.get("/api/reservations/<int:reservation_id>/cancellation-risk")
+def reservation_cancellation_risk(reservation_id):
+    if not 0 < reservation_id <= 2147483647:
+        return error_response("invalid_request", "reservationId must be a positive integer ID.", 400)
+
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(queries.CANCEL_BY_ID, (reservation_id,))
+        reservation = cursor.fetchone()
+    if reservation is None:
+        return error_response("reservation_not_found", "Reservation does not exist.", 404)
+
+    # Load the optional ML runtime only when serving a prediction.
+    try:
+        from ml.predictor import ModelNotTrainedError, predict_cancel
+    except ImportError:
+        app.logger.exception("Could not import the cancellation predictor")
+        return error_response("prediction_unavailable", "Install the ML dependencies.", 503)
+
+    try:
+        return jsonify(predict_cancel(reservation))
+    except ModelNotTrainedError:
+        return error_response("model_not_trained", "Train the cancellation model before requesting a prediction.", 503)
 
 
 @app.post("/api/reservations")

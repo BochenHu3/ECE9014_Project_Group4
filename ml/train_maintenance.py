@@ -3,11 +3,11 @@ Maintenance need prediction: will a piece of equipment need maintenance in the
 next 7 days? (binary, imbalanced)
 
 Pipeline
-  1. Read daily usage / maintenance per equipment from v_maintenance_daily
-     (database/06_maintenance_features.sql), up to yesterday.
-  2. Build one snapshot per (equipment, day) with "since last maintenance",
-     rolling-usage and history features; drop days the equipment is already
-     under maintenance and a warm-up period.
+  1. Read one snapshot per (equipment, day) from the SQL view
+     v_maintenance_features (database/06_maintenance_features.sql), which
+     computes all features and the label.
+  2. Drop days the equipment is already under maintenance, a warm-up period,
+     and days whose 7-day label window is not over yet.
   3. Time-based split (train_core / validation / test), as in the other models.
   4. Compare a rule baseline (usage since last maintenance) with Logistic
      Regression, Random Forest and XGBoost.
@@ -37,7 +37,8 @@ from xgboost import XGBClassifier
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from db import get_engine
-from maintenance_features import CAT_COLS, NUM_COLS, add_features, load_daily
+from maintenance_features import CAT_COLS, HORIZON, NUM_COLS, prepare
+from sqlalchemy import text
 
 DATA_START = date(2025, 9, 1)
 WARMUP_DAYS = 60
@@ -93,11 +94,12 @@ def top_features(model, n=10):
 def main():
     engine = get_engine()
     data_end = date.today() - timedelta(days=1)
-    daily = load_daily(engine, DATA_START, data_end)
-    feats = add_features(daily, label_end=data_end)
-    data = feats[(feats["in_maintenance"] == 0)
-                 & (feats["CalDate"] >= pd.Timestamp(DATA_START + timedelta(days=WARMUP_DAYS)))
-                 & feats["label"].notna()].reset_index(drop=True)
+    first = DATA_START + timedelta(days=WARMUP_DAYS)
+    last = data_end - timedelta(days=HORIZON)  # label needs the next 7 days to be known
+    raw = pd.read_sql(text("SELECT * FROM v_maintenance_features "
+                           "WHERE CalDate BETWEEN :s AND :e AND in_maintenance = 0"),
+                      engine, params=dict(s=first, e=last), parse_dates=["CalDate"])
+    data = prepare(raw).sort_values(["CalDate", "EquipmentID"]).reset_index(drop=True)
     y = data["label"].astype(int)
 
     core = data["CalDate"] < VAL_START

@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-03T19:12:07",
+  "trained_at": "2026-12-03T19:34:05",
   "chosen": "xgboost",
   "target": "maintenance starts within the next 7 days (equipment x day)",
   "split": {
@@ -29,34 +29,34 @@
       "val_pr_auc": 0.3344
     },
     "random_forest": {
-      "roc_auc": 0.9361,
-      "pr_auc": 0.7955,
-      "precision": 0.6439,
-      "recall": 0.7025,
-      "f1": 0.6719,
-      "threshold": 0.2588,
-      "val_pr_auc": 0.7341
+      "roc_auc": 0.9409,
+      "pr_auc": 0.8005,
+      "precision": 0.7112,
+      "recall": 0.6818,
+      "f1": 0.6962,
+      "threshold": 0.3212,
+      "val_pr_auc": 0.7668
     },
     "xgboost": {
-      "roc_auc": 0.9357,
-      "pr_auc": 0.8077,
-      "precision": 0.7756,
-      "recall": 0.657,
-      "f1": 0.7114,
-      "threshold": 0.3324,
-      "val_pr_auc": 0.7672
+      "roc_auc": 0.9388,
+      "pr_auc": 0.8011,
+      "precision": 0.7814,
+      "recall": 0.5909,
+      "f1": 0.6729,
+      "threshold": 0.3806,
+      "val_pr_auc": 0.7891
     }
   },
   "top_features": {
-    "LocationID_3": 0.15479999780654907,
-    "CategoryID_6": 0.09350000321865082,
-    "LocationID_5": 0.08730000257492065,
-    "CategoryID_3": 0.0835999995470047,
-    "LocationID_4": 0.08030000329017639,
-    "LocationID_2": 0.07729999721050262,
-    "CategoryID_2": 0.07180000096559525,
-    "CategoryID_5": 0.07039999961853027,
-    "days_since_maint": 0.0568000003695488,
-    "LocationID_1": 0.035599999129772186
+    "LocationID_3": 0.16509999334812164,
+    "CategoryID_6": 0.10419999808073044,
+    "LocationID_2": 0.09740000218153,
+    "CategoryID_3": 0.09019999951124191,
+    "LocationID_4": 0.07819999754428864,
+    "CategoryID_5": 0.07129999995231628,
+    "CategoryID_2": 0.06970000267028809,
+    "days_since_maint": 0.05559999868273735,
+    "CategoryID_1": 0.04259999841451645,
+    "CategoryID_4": 0.033399999141693115
   }
 }

@@ -1,22 +1,23 @@
 """
-Prediction API for the backend: import these functions directly.
+Prediction API for the backend. Pure computation: it never connects to the
+database. The backend runs the SQL in ml/queries.py and passes the rows in.
 
-    from ml.predictor import (predict_cancel, predict_cancel_batch, predict_cancel_new,
-                              forecast_demand, predict_maintenance, reload_models)
+    from ml import queries
+    from ml.predictor import predict_cancel, forecast_demand, predict_maintenance
+
+    cursor.execute(queries.CANCEL_BY_ID, (reservation_id,))
+    predict_cancel(cursor.fetchone())
 
 Run the backend from the project root so that `ml` is importable.
-The database is configured with the same env vars as the backend (see ml/db.py).
-
-All functions return plain dicts / lists (JSON-serializable, camelCase keys).
-They only return predictions; joining names, filtering for pages, etc. is up to
-the caller.
+Inputs are PyMySQL DictCursor rows (or plain dicts with the same keys).
+Outputs are JSON-serializable dicts / lists with camelCase keys.
 
 Models are loaded from ml/models/*.joblib on first use and cached in memory.
 After retraining (ml/train_*.py) call reload_models() or restart the backend.
 
 Errors:
     ModelNotTrainedError  model file missing -> run the matching ml/train_*.py
-    ValueError            invalid arguments
+    ValueError            invalid or incomplete input
 """
 
 import os
@@ -25,7 +26,6 @@ import threading
 from datetime import date, datetime, timedelta
 
 import joblib
-import pandas as pd
 
 _ML_DIR = os.path.dirname(os.path.abspath(__file__))
 if _ML_DIR not in sys.path:
@@ -34,7 +34,6 @@ if _ML_DIR not in sys.path:
 import cancel_features  # noqa: E402
 import demand_features  # noqa: E402
 import maintenance_features  # noqa: E402
-from db import get_engine  # noqa: E402
 
 MODEL_NAMES = ("cancel", "demand", "maintenance")
 
@@ -45,16 +44,6 @@ class ModelNotTrainedError(FileNotFoundError):
 
 _lock = threading.Lock()
 _models = {}
-_engine = None
-
-
-def _get_engine():
-    global _engine
-    if _engine is None:
-        with _lock:
-            if _engine is None:
-                _engine = get_engine()
-    return _engine
 
 
 def _model(name):
@@ -84,124 +73,110 @@ def reload_models():
     return out
 
 
-def _to_datetime(value, name):
+def _to_date(value, name):
+    if value is None:
+        return date.today()
     if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
         return value
     try:
-        return datetime.fromisoformat(str(value))
+        return date.fromisoformat(str(value))
     except ValueError:
-        raise ValueError("%s must be a datetime or ISO string" % name) from None
+        raise ValueError("%s must be a date or YYYY-MM-DD" % name) from None
 
 
 # --------------------------------------------------------------------------
 # Cancellation
 # --------------------------------------------------------------------------
 
-def _cancel_results(raw, new=False):
+def predict_cancel_batch(rows):
+    """Cancellation risk for rows of v_cancel_features (queries.CANCEL_BY_ID,
+    CANCEL_UNRESOLVED or CANCEL_NEW_BOOKING), highest risk first.
+    -> [{"reservationId", "cancelProb", "riskLevel"}]
+       (no "reservationId" for a booking that is not saved yet)"""
+    rows = [r for r in rows if r]
+    if not rows:
+        return []
     b = _model("cancel")
-    probs = b["model"].predict_proba(cancel_features.add_features(raw, b["base_rate"]))[:, 1]
+    try:
+        feats = cancel_features.add_features(rows, b["base_rate"])
+    except KeyError as e:
+        raise ValueError("row is missing column %s (use ml/queries.py)" % e) from None
+    probs = b["model"].predict_proba(feats)[:, 1]
     out = []
-    for i, (_, row) in enumerate(raw.iterrows()):
-        p = float(probs[i])
-        item = {"cancelProb": round(p, 4),
-                "riskLevel": cancel_features.risk_level(p, b["base_rate"])}
-        if not new:
+    for row, p in zip(rows, probs):
+        item = {"cancelProb": round(float(p), 4),
+                "riskLevel": cancel_features.risk_level(float(p), b["base_rate"])}
+        if row.get("ReservationID") is not None:
             item = {"reservationId": int(row["ReservationID"]), **item}
         out.append(item)
-    return out
+    return sorted(out, key=lambda r: r["cancelProb"], reverse=True)
 
 
-def predict_cancel(reservation_id):
-    """Cancellation risk of an existing reservation, or None if it does not exist.
+def predict_cancel(row):
+    """Cancellation risk of one reservation / new booking, or None if row is None
+    (e.g. cursor.fetchone() found nothing).
     -> {"reservationId", "cancelProb", "riskLevel"}"""
-    raw = cancel_features.load_view(_get_engine(), "ReservationID = :rid",
-                                    {"rid": int(reservation_id)})
-    return _cancel_results(raw)[0] if len(raw) else None
-
-
-def predict_cancel_batch(statuses=("Pending", "Confirmed")):
-    """Cancellation risk of all reservations with the given statuses
-    (default: not yet resolved), highest risk first."""
-    params = {"s%d" % i: s for i, s in enumerate(statuses)}
-    if not params:
-        return []
-    raw = cancel_features.load_view(
-        _get_engine(), "ReservationStatus IN (%s)" % ", ".join(":" + k for k in params), params)
-    if raw.empty:
-        return []
-    return sorted(_cancel_results(raw), key=lambda r: r["cancelProb"], reverse=True)
-
-
-def predict_cancel_new(user_id, equipment_id, start_time, end_time):
-    """Cancellation risk of a booking that is not saved yet (e.g. before
-    POST /api/reservations). None if the user or equipment does not exist.
-    -> {"cancelProb", "riskLevel"}"""
-    start = _to_datetime(start_time, "start_time")
-    end = _to_datetime(end_time, "end_time")
-    if end <= start:
-        raise ValueError("end_time must be after start_time")
-    raw = cancel_features.new_booking_row(_get_engine(), int(user_id), int(equipment_id),
-                                          start, end)
-    return None if raw is None else _cancel_results(raw, new=True)[0]
+    return predict_cancel_batch([row])[0] if row else None
 
 
 # --------------------------------------------------------------------------
 # Demand
 # --------------------------------------------------------------------------
 
-def forecast_demand(start=None, days=7, category_id=None):
-    """Daily demand per equipment category for `days` (1-7) days from `start`
-    (default today; not in the future), using only data before `start`.
+def forecast_demand(category_id, n_equipment, history, start=None, days=7):
+    """Daily demand forecast for one equipment category.
+
+    category_id  equipment category
+    n_equipment  number of machines in it (queries.CATEGORY_EQUIPMENT_COUNT)
+    history      [{"date", "usedHours"}] for the 34 days before `start`
+                 (queries.DEMAND_HISTORY); missing days count as 0 hours
+    start        first forecast day (date / 'YYYY-MM-DD'), default today
+    days         1-7
+
     -> [{"date", "categoryId", "predictedHours", "capacityHours",
-         "predictedUtilization"}] sorted by date, category."""
+         "predictedUtilization"}] sorted by date"""
     b = _model("demand")
-    today = date.today()
-    start = start or today
-    if isinstance(start, datetime):
-        start = start.date()
-    elif isinstance(start, str):
-        start = date.fromisoformat(start)
-    if start > today:
-        raise ValueError("start cannot be in the future")
-    feats = demand_features.forecast_frame(_get_engine(), start, int(days))
-    if category_id is not None:
-        feats = feats[feats["CategoryID"] == str(int(category_id))]
-        if feats.empty:
-            return []
+    start = _to_date(start, "start")
+    feats = demand_features.frame_from_history(category_id, n_equipment, history, start,
+                                               int(days))
     pred = demand_features.postprocess(b["model"].predict(feats), feats)
     out = []
     for (_, row), p in zip(feats.iterrows(), pred):
         cap = float(row["capacity_hours"])
         out.append({"date": row["CalDate"].date().isoformat(),
-                    "categoryId": int(row["CategoryID"]),
+                    "categoryId": int(category_id),
                     "predictedHours": round(float(p), 2),
                     "capacityHours": cap,
                     "predictedUtilization": round(float(p) / cap, 4) if cap else 0.0})
-    return sorted(out, key=lambda r: (r["date"], r["categoryId"]))
+    return out
 
 
 # --------------------------------------------------------------------------
 # Maintenance
 # --------------------------------------------------------------------------
 
-def predict_maintenance(equipment_id=None):
-    """Probability that each piece of equipment needs maintenance in the next
-    7 days (tomorrow .. today+7), from a snapshot of today, highest first.
-    Equipment currently under maintenance is not excluded - check that in the
-    backend if needed.
+def predict_maintenance(rows):
+    """Probability that each piece of equipment needs maintenance in the 7 days
+    after the snapshot day, for rows of v_maintenance_features
+    (queries.MAINTENANCE_TODAY / MAINTENANCE_TODAY_ONE), highest first.
+    Equipment under maintenance on that day is still scored (see the row's
+    in_maintenance column if you want to skip it).
     -> [{"equipmentId", "maintenanceProb", "riskLevel", "windowStart", "windowEnd"}]"""
-    b = _model("maintenance")
-    today = date.today()
-    feats = maintenance_features.snapshot_frame(_get_engine(), today)
-    if equipment_id is not None:
-        feats = feats[feats["EquipmentID"] == int(equipment_id)]
-    if feats.empty:
+    rows = [r for r in rows if r]
+    if not rows:
         return []
+    b = _model("maintenance")
+    feats = maintenance_features.prepare(rows)
     probs = b["model"].predict_proba(feats)[:, 1]
-    window = (today + timedelta(days=1)).isoformat(), \
-        (today + timedelta(days=maintenance_features.HORIZON)).isoformat()
-    out = [{"equipmentId": int(eid), "maintenanceProb": round(float(p), 4),
+    out = []
+    for row, p in zip(rows, probs):
+        day = _to_date(row.get("CalDate"), "CalDate")
+        out.append({
+            "equipmentId": int(row["EquipmentID"]),
+            "maintenanceProb": round(float(p), 4),
             "riskLevel": maintenance_features.risk_level(float(p), b["base_rate"]),
-            "windowStart": window[0], "windowEnd": window[1]}
-           for eid, p in zip(feats["EquipmentID"], probs)]
+            "windowStart": (day + timedelta(days=1)).isoformat(),
+            "windowEnd": (day + timedelta(days=maintenance_features.HORIZON)).isoformat()})
     return sorted(out, key=lambda r: r["maintenanceProb"], reverse=True)

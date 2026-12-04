@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-03T19:12:05",
+  "trained_at": "2026-12-03T19:33:58",
   "chosen": "xgboost",
   "target": "completed hours per category per day",
   "split": {

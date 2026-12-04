@@ -3,8 +3,8 @@ Feature logic for cancellation prediction, shared by training (train_cancel.py)
 and prediction (predictor.py) so both compute features exactly the same way.
 
 Raw features come from the SQL view v_cancel_features (database/04_cancel_features.sql).
-For a booking that is not in the database yet, new_booking_row() computes the
-same raw columns with one parameterized query.
+For a booking that is not in the database yet, queries.CANCEL_NEW_BOOKING returns
+the same raw columns.
 """
 
 import os
@@ -34,8 +34,12 @@ def load_view(engine, where="", params=None):
 
 def add_features(df, base_rate):
     """Model-side features. base_rate must come from training data only."""
-    out = df.copy()
-    out["duration_h"] = out["duration_h"].astype(float)
+    out = pd.DataFrame(df).copy()
+    # Rows may come from PyMySQL (Decimal / int / None) or pandas
+    for c in ["days_since_register", "start_hour", "duration_h", "prev_resolved",
+              "prev_cancelled", "days_since_prev_res", "res_last_30d"]:
+        out[c] = pd.to_numeric(out[c], errors="coerce").astype(float)
+    out["StartTime"] = pd.to_datetime(out["StartTime"])
     out["log_days_since_register"] = np.log1p(out["days_since_register"].clip(lower=0))
     out["is_new_user"] = (out["days_since_register"] < 45).astype(int)
     out["log_prev_resolved"] = np.log1p(out["prev_resolved"].astype(float))
@@ -57,40 +61,3 @@ def risk_level(prob, base_rate):
     if prob >= 1.5 * base_rate:
         return "High"
     return "Medium" if prob >= base_rate else "Low"
-
-
-NEW_BOOKING_SQL = text("""
-SELECT
-    u.Role,
-    DATEDIFF(:start, u.RegistrationDate)                           AS days_since_register,
-    DAYOFWEEK(:start)                                              AS dow,
-    HOUR(:start)                                                   AS start_hour,
-    MONTH(:start)                                                  AS start_month,
-    TIMESTAMPDIFF(MINUTE, :start, :end) / 60                       AS duration_h,
-    e.CategoryID,
-    e.LocationID,
-    (SELECT COUNT(*) FROM Reservation r WHERE r.UserID = u.UserID AND r.StartTime < :start
-        AND r.ReservationStatus IN ('Completed', 'Cancelled'))      AS prev_resolved,
-    (SELECT COUNT(*) FROM Reservation r WHERE r.UserID = u.UserID AND r.StartTime < :start
-        AND r.ReservationStatus = 'Cancelled')                     AS prev_cancelled,
-    DATEDIFF(:start, (SELECT MAX(r.StartTime) FROM Reservation r
-                      WHERE r.UserID = u.UserID AND r.StartTime < :start))
-                                                                   AS days_since_prev_res,
-    (SELECT COUNT(*) FROM Reservation r WHERE r.UserID = u.UserID
-        AND r.StartTime >= :start - INTERVAL 30 DAY AND r.StartTime < :start)
-                                                                   AS res_last_30d
-FROM `User` u, Equipment e
-WHERE u.UserID = :user_id AND e.EquipmentID = :equipment_id
-""")
-
-
-def new_booking_row(engine, user_id, equipment_id, start, end):
-    """Raw feature row (same columns as the view) for a booking not yet saved.
-    Returns None if the user or equipment does not exist."""
-    df = pd.read_sql(NEW_BOOKING_SQL, engine,
-                     params=dict(user_id=user_id, equipment_id=equipment_id,
-                                 start=start, end=end))
-    if df.empty:
-        return None
-    df["StartTime"] = pd.Timestamp(start)
-    return df

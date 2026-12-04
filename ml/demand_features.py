@@ -21,7 +21,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from generate_data import period  # academic calendar phase (known in advance)
 
 HORIZON = 7          # max days ahead; all lags >= HORIZON
-HISTORY_DAYS = 45    # history needed to build features for one forecast window
 
 CAT_COLS = ["CategoryID", "dow", "phase"]
 NUM_COLS = ["lag7", "lag14", "lag21", "lag28", "same_weekday_mean", "roll7", "roll28",
@@ -35,12 +34,22 @@ def opening_hours(d):
     return 8 if d.weekday() >= 5 else 14  # weekend 10-18, weekday 08-22
 
 
+CATEGORIES_SQL = text("""
+    SELECT c.CategoryID, c.CategoryName, COUNT(e.EquipmentID) AS n_equipment
+    FROM EquipmentCategory c LEFT JOIN Equipment e ON e.CategoryID = c.CategoryID
+    GROUP BY c.CategoryID, c.CategoryName""")
+
+
 def load_daily(engine, start, end):
-    """Rows of v_demand_daily for start <= CalDate <= end."""
-    df = pd.read_sql(text("SELECT * FROM v_demand_daily WHERE CalDate BETWEEN :s AND :e"),
-                     engine, params=dict(s=start, e=end), parse_dates=["CalDate"])
+    """Complete (day x category) panel for start <= CalDate <= end (training).
+    v_demand_daily only has days with usage; every other day is filled with 0."""
+    usage = pd.read_sql(text("SELECT * FROM v_demand_daily WHERE CalDate BETWEEN :s AND :e"),
+                        engine, params=dict(s=start, e=end), parse_dates=["CalDate"])
+    cats = pd.read_sql(CATEGORIES_SQL, engine)
+    days = pd.DataFrame({"CalDate": pd.date_range(start, end, freq="D")})
+    df = days.merge(cats, how="cross").merge(usage, on=["CalDate", "CategoryID"], how="left")
     for c in ["used_hours", "res_count", "n_equipment"]:
-        df[c] = df[c].astype(float)
+        df[c] = df[c].astype(float).fillna(0.0)
     return df.sort_values(["CategoryID", "CalDate"]).reset_index(drop=True)
 
 
@@ -70,12 +79,28 @@ def postprocess(pred, feats):
     return np.clip(pred, 0, feats["capacity_hours"].to_numpy())
 
 
-def forecast_frame(engine, start, days):
-    """Feature rows for start .. start+days-1, built only from data before start."""
+LOOKBACK_DAYS = 34  # oldest feature: 28-day mean ending 7 days before the target
+
+
+def frame_from_history(category_id, n_equipment, history, start, days):
+    """Feature rows for one category for start .. start+days-1, built only from
+    `history`: [{"date", "usedHours"}] for days before start. Days missing from
+    history count as 0 hours."""
     if not 1 <= days <= HORIZON:
         raise ValueError("days must be between 1 and %d" % HORIZON)
-    end = start + timedelta(days=days - 1)
-    daily = load_daily(engine, start - timedelta(days=HISTORY_DAYS), end)
-    daily.loc[daily["CalDate"] >= pd.Timestamp(start), ["used_hours", "res_count"]] = np.nan
+    hours = {}
+    for h in history:
+        d = pd.Timestamp(h["date"]).date()
+        if d < start:
+            hours[d] = float(h["usedHours"])
+    dates = pd.date_range(start - timedelta(days=LOOKBACK_DAYS),
+                          start + timedelta(days=days - 1), freq="D")
+    daily = pd.DataFrame({
+        "CalDate": dates,
+        "CategoryID": int(category_id),
+        "n_equipment": float(n_equipment),
+        "used_hours": [hours.get(d.date(), 0.0) if d.date() < start else np.nan
+                       for d in dates],
+    })
     feats = add_features(daily)
     return feats[feats["CalDate"] >= pd.Timestamp(start)].reset_index(drop=True)

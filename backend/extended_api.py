@@ -1,6 +1,6 @@
 """Additive Flask API module. Run from repository root:
 python -m flask --app backend.extended_api run --port 5001
-Original backend/app.py is not modified.
+The original Flask app is reused; reservation lifecycle checks are shared.
 """
 import os
 from datetime import datetime, date, timedelta
@@ -13,8 +13,10 @@ import click
 import pymysql
 from flask import request, jsonify, session, g
 from werkzeug.security import generate_password_hash, check_password_hash
-from backend.app import app, connect_database, parse_time_range, query_id
+from backend.app import app, connect_database, parse_time_range, query_id, database_now
 from ml import queries
+from common.opening_hours import (OPENING_HOURS_DESCRIPTION, total_opening_hours,
+                                  validate_booking_window)
 
 # The old UI is intentionally supported only in explicitly enabled local demo mode.
 DEMO = os.getenv('MAKERSPACE_DEMO_MODE', '0') == '1'
@@ -30,7 +32,8 @@ USER_SQL = '''SELECT UserID AS userId, FirstName AS firstName, LastName AS lastN
  Email AS email, Role AS role, RegistrationDate AS registrationDate FROM `User`'''
 RES_SQL = '''SELECT r.ReservationID AS reservationId, r.UserID AS userId,
  r.EquipmentID AS equipmentId, e.EquipmentName AS equipmentName,
- r.StartTime AS startTime, r.EndTime AS endTime, r.ReservationStatus AS reservationStatus
+ r.StartTime AS startTime, r.EndTime AS endTime, r.ReservationStatus AS reservationStatus,
+ (r.EndTime <= NOW()) AS isExpired
  FROM Reservation r JOIN Equipment e ON e.EquipmentID=r.EquipmentID'''
 MAINT_SQL = '''SELECT m.MaintenanceID AS maintenanceId, m.EquipmentID AS equipmentId,
  e.EquipmentName AS equipmentName, m.MaintenanceStart AS maintenanceStart,
@@ -359,6 +362,13 @@ def ml_call(fn):
         raise
 
 def cancellation_risk(reservation_id):
+    with db() as cur:
+        booking = one(cur, "SELECT ReservationStatus, (EndTime <= NOW()) AS isExpired "
+                      "FROM Reservation WHERE ReservationID=%s", (reservation_id,))
+    if booking is None:
+        fail('reservation_not_found', 'Reservation does not exist.', 404)
+    if booking['ReservationStatus'] not in ACTIVE or booking['isExpired']:
+        fail('invalid_status', 'Cancellation risk is only available for active, unexpired reservations.', 409)
     def run(predictor):
         with db() as cur: row=one(cur,queries.CANCEL_BY_ID,(reservation_id,))
         if row is None: fail('reservation_not_found','Reservation does not exist.',404)
@@ -380,10 +390,12 @@ def reservation_detail(reservation_id):
     with db() as cur: row=one(cur,RES_SQL+' WHERE r.ReservationID=%s',(reservation_id,))
     if not row: fail('reservation_not_found','Reservation not found.',404)
     actor=owner_or_admin(row['userId'])
-    if is_admin(actor):
+    row['isExpired']=bool(row['isExpired'])
+    if is_admin(actor) and row['reservationStatus'] in ACTIVE and not row['isExpired']:
         try: row['cancellationRisk']=cancellation_risk(reservation_id)
         except ApiError as exc:
-            if exc.status!=503: raise
+            # Booking may have ended while the detail request was in flight.
+            if exc.status not in (409,503): raise
             row['cancellationRisk']=None
     return reply(row)
 
@@ -420,9 +432,20 @@ def update_reservation(reservation_id):
         if not row: fail('reservation_not_found','Reservation not found.',404)
         if row['EquipmentID']!=prior['equipmentId']: fail('concurrent_change','Reservation changed; retry.',409)
         if row['ReservationStatus'] not in ACTIVE: fail('invalid_status','Only pending or confirmed bookings can be edited.',409)
+        if row['EndTime'] <= database_now(cur):
+            fail('reservation_ended','An ended reservation cannot be edited.',409)
         start,end=parse_time_range(data.get('startTime',clean(row['StartTime'])),data.get('endTime',clean(row['EndTime'])))
         if statuses[eid]!='Available': fail('equipment_unavailable','Equipment is unavailable.',409)
         check_booking(cur,eid,start,end,reservation_id)
+        now=database_now(cur)
+        if row['EndTime'] <= now:
+            fail('reservation_ended','An ended reservation cannot be edited.',409)
+        if start <= now:
+            fail('past_reservation','Reservation start time must be in the future.',400)
+        try:
+            validate_booking_window(start, end)
+        except ValueError as exc:
+            fail('outside_opening_hours', str(exc), 400)
         cur.execute('UPDATE Reservation SET EquipmentID=%s,StartTime=%s,EndTime=%s WHERE ReservationID=%s',(eid,start,end,reservation_id))
         result=one(cur,RES_SQL+' WHERE r.ReservationID=%s',(reservation_id,))
     return reply(result)
@@ -436,7 +459,12 @@ def cancel_reservation(reservation_id):
         owner_or_admin(row['UserID'])
         if row['ReservationStatus'] not in ACTIVE and row['ReservationStatus']!='Cancelled':
             fail('invalid_status','Only pending or confirmed bookings can be cancelled.',409)
-        cur.execute("UPDATE Reservation SET ReservationStatus='Cancelled' WHERE ReservationID=%s",(reservation_id,))
+        # An already-cancelled record remains cancelled (idempotent retry).
+        # Check the DB clock under the row lock, even before the event runs.
+        if row['ReservationStatus'] != 'Cancelled':
+            if row['EndTime'] <= database_now(cur):
+                fail('reservation_ended','An ended reservation cannot be cancelled.',409)
+            cur.execute("UPDATE Reservation SET ReservationStatus='Cancelled' WHERE ReservationID=%s",(reservation_id,))
         result=one(cur,RES_SQL+' WHERE r.ReservationID=%s',(reservation_id,))
     return reply(result)
 
@@ -561,16 +589,45 @@ def equipment_analytics():
         LEFT JOIN Reservation r ON r.EquipmentID=e.EquipmentID AND r.StartTime<%s AND r.EndTime>%s AND r.EndTime>r.StartTime
         WHERE (%s IS NULL OR c.CategoryID=%s) AND (%s IS NULL OR l.LocationID=%s)
         GROUP BY {gid},{label} ORDER BY {gid}'''
-    with db() as cur: rows=all_rows(cur,sql,(start,stop,start,stop,stop,start,cid,cid,lid,lid))
+    # Check legacy booking windows using the SAME calendar as new bookings and ML.
+    # Preserve the original aggregate hours and counts; never silently rewrite history.
+    audit_sql=f'''SELECT {gid} AS groupId,r.ReservationID AS reservationId,
+        r.StartTime AS startTime,r.EndTime AS endTime,r.ReservationStatus AS reservationStatus
+        FROM Reservation r JOIN Equipment e ON e.EquipmentID=r.EquipmentID
+        JOIN EquipmentCategory c ON c.CategoryID=e.CategoryID
+        JOIN LabLocation l ON l.LocationID=e.LocationID
+        WHERE r.StartTime<%s AND r.EndTime>%s
+          AND r.ReservationStatus IN ('Pending','Confirmed','Completed')
+          AND (%s IS NULL OR c.CategoryID=%s) AND (%s IS NULL OR l.LocationID=%s)'''
+    with db() as cur:
+        rows=all_rows(cur,sql,(start,stop,start,stop,stop,start,cid,cid,lid,lid))
+        bookings=all_rows(cur,audit_sql,(stop,start,cid,cid,lid,lid))
+    invalid={}
+    for booking in bookings:
+        try:
+            validate_booking_window(booking['startTime'],booking['endTime'])
+        except ValueError:
+            count=invalid.setdefault(booking['groupId'],[0,0])
+            count[0]+=1
+            if booking['reservationStatus']=='Completed': count[1]+=1
+    open_hours=total_opening_hours(start,stop)
     for row in rows:
-        capacity=row['equipmentCount']*days*24
+        capacity=row['equipmentCount']*open_hours
+        invalid_reserved,invalid_completed=invalid.get(row['groupId'],(0,0))
+        reserved=float(row['reservedHours']); completed=float(row['completedHours'])
         row['capacityHours']=capacity
-        row['reservedHours']=round(float(row['reservedHours']),2)
-        row['completedHours']=round(float(row['completedHours']),2)
-        row['utilizationRate']=round(row['completedHours']/capacity,6) if capacity else None
-        row['reservedUtilizationRate']=round(row['reservedHours']/capacity,6) if capacity else None
+        row['reservedHours']=round(reserved,2)
+        row['completedHours']=round(completed,2)
+        row['outsideOpeningHoursCount']=invalid_reserved
+        row['outsideOpeningHoursCompletedCount']=invalid_completed
+        # A >100% rate also flags inconsistent imported/overlapping bookings.
+        # Do not clamp it to 100% or present a misleading utilization result.
+        row['utilizationRate']=round(completed/capacity,6) if capacity and not invalid_completed and 0<=completed<=capacity+1e-8 else None
+        row['reservedUtilizationRate']=round(reserved/capacity,6) if capacity and not invalid_reserved and 0<=reserved<=capacity+1e-8 else None
+        row['utilizationDataIssue']=bool(invalid_reserved or reserved>capacity+1e-8 or completed>capacity+1e-8)
     return reply({'groupBy':grouping,'startDate':start,'endDate':stop-timedelta(days=1),
-        'capacityDefinition':'24 hours per equipment per calendar day; completed reservation hours are a proxy, not observed usage. Maintenance and opening hours are not deducted.', 'rows':rows})
+        'openingHoursPerEquipment':open_hours,
+        'capacityDefinition':OPENING_HOURS_DESCRIPTION+' Capacity is nominal opening time × current equipment count; maintenance downtime is not deducted. Completed bookings proxy actual use. N/A means zero capacity or inconsistent historical data; raw booking hours are preserved.', 'rows':rows})
 
 @route('/api/analytics/users')
 @admin_only
@@ -608,7 +665,12 @@ def demand_predictions():
             count=one(cur,queries.CATEGORY_EQUIPMENT_COUNT,(cid,))['nEquipment']
             first,last=queries.demand_history_range()
             history=all_rows(cur,queries.DEMAND_HISTORY,(cid,first,last))
-        return predictor.forecast_demand(cid,count,history,days=days)
+        rows=predictor.forecast_demand(cid,count,history,days=days)
+        # A closed day has zero predicted hours but no defined utilization ratio.
+        for row in rows:
+            if not row['capacityHours']:
+                row['predictedUtilization']=None
+        return rows
     return reply(ml_call(run))
 
 @route('/api/predictions/maintenance')

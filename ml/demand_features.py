@@ -20,18 +20,17 @@ from sqlalchemy import text
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from generate_data import period  # academic calendar phase (known in advance)
 
+# Also support direct execution of ml/train_demand.py from the project root.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+from common.opening_hours import opening_hours
+
 HORIZON = 7          # max days ahead; all lags >= HORIZON
 
 CAT_COLS = ["CategoryID", "dow", "phase"]
 NUM_COLS = ["lag7", "lag14", "lag21", "lag28", "same_weekday_mean", "roll7", "roll28",
             "n_equipment", "is_weekend", "capacity_hours"]
-
-
-def opening_hours(d):
-    """Makerspace opening hours per day (closed over winter break)."""
-    if period(d) == "closed":
-        return 0
-    return 8 if d.weekday() >= 5 else 14  # weekend 10-18, weekday 08-22
 
 
 CATEGORIES_SQL = text("""

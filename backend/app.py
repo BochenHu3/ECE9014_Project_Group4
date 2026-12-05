@@ -7,6 +7,7 @@ from pymysql.cursors import DictCursor
 from werkzeug.exceptions import HTTPException
 
 from ml import queries
+from common.opening_hours import validate_booking_window
 
 
 app = Flask(__name__)
@@ -45,6 +46,12 @@ def connect_database():
         cursorclass=DictCursor,
         connect_timeout=5,
     )
+
+
+def database_now(cursor):
+    """Use the same MySQL clock as the reservation completion event."""
+    cursor.execute("SELECT NOW() AS databaseNow")
+    return cursor.fetchone()["databaseNow"]
 
 
 def error_response(code, message, status):
@@ -115,6 +122,8 @@ def list_equipment():
         start = request.args.get("startTime")
         end = request.args.get("endTime")
         interval = parse_time_range(start, end) if start is not None or end is not None else None
+        if interval:
+            validate_booking_window(*interval)
     except ValueError as error:
         return error_response("invalid_request", str(error), 400)
 
@@ -158,7 +167,8 @@ def list_reservations():
             """
             SELECT ReservationID AS reservationId, UserID AS userId, r.EquipmentID AS equipmentId,
                    e.EquipmentName AS equipmentName, StartTime AS startTime, EndTime AS endTime,
-                   ReservationStatus AS reservationStatus
+                   ReservationStatus AS reservationStatus,
+                   (r.EndTime <= NOW()) AS isExpired
             FROM Reservation AS r
             JOIN Equipment AS e ON e.EquipmentID = r.EquipmentID
             WHERE (%s IS NULL OR UserID = %s)
@@ -170,6 +180,7 @@ def list_reservations():
     for reservation in reservations:
         reservation["startTime"] = reservation["startTime"].isoformat(timespec="seconds")
         reservation["endTime"] = reservation["endTime"].isoformat(timespec="seconds")
+        reservation["isExpired"] = bool(reservation["isExpired"])
     return jsonify(reservations)
 
 
@@ -215,6 +226,12 @@ def create_reservation():
         return error_response("invalid_request", str(error), 400)
 
     with connect_database() as connection, connection.cursor() as cursor:
+        if start_at <= database_now(cursor):
+            return error_response("past_reservation", "Reservation start time must be in the future.", 400)
+        try:
+            validate_booking_window(start_at, end_at)
+        except ValueError as error:
+            return error_response("outside_opening_hours", str(error), 400)
         # Lock the shared equipment row before reading conflicts. A second booking
         # for this equipment waits until this transaction commits or rolls back.
         cursor.execute(
@@ -239,6 +256,11 @@ def create_reservation():
         cursor.execute(RESERVATION_CONFLICT + " AND EquipmentID = %s LIMIT 1", interval)
         if cursor.fetchone():
             return error_response("reservation_conflict", "The equipment is already booked for this period.", 409)
+
+        # Validate against the database clock after taking the equipment lock.
+        # The event only completes bookings; it cannot legitimize past bookings.
+        if start_at <= database_now(cursor):
+            return error_response("past_reservation", "Reservation start time must be in the future.", 400)
 
         cursor.execute(
             """

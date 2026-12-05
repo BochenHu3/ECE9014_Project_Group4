@@ -33,6 +33,20 @@ Use a fresh local database. Do **not** rerun the schema or seed scripts on an ex
 
 Expected initial counts: User 6, EquipmentCategory 4, LabLocation 3, Equipment 8, Reservation 8, Maintenance 4. The authentication setup below creates an additional `UserCredential` table without changing the original six table definitions.
 
+### 2.1 Enable automatic reservation completion (existing or fresh database)
+
+After initializing or restoring the database, execute `database/07_auto_complete_reservations.sql` in MySQL Workbench using a local database administrator. Do not rerun the schema or seed scripts on an existing database. The new script changes expired Confirmed reservations to Completed immediately and creates a recurring MySQL event (every minute). It does not delete records, modify equipment/maintenance state, or reset Cancelled, Completed or Pending reservations. Back up existing data first: the status changes are intentional and are not reversible merely by disabling the event.
+
+```sql
+SHOW VARIABLES LIKE 'event_scheduler';
+SHOW EVENTS FROM makerspace;
+SELECT NOW(), @@global.time_zone, @@session.time_zone;
+```
+
+Check that `event_scheduler` is `ON` and `auto_complete_reservations` is `ENABLED`. Run the SQL setup as an account with the `EVENT` privilege on `makerspace` and permission to set the global scheduler variable (e.g. the local root administrator); the event definer must retain UPDATE access to `Reservation`. MySQL must be running for the event to execute. After restarting MySQL, verify the scheduler again. For persistent configuration on MySQL 8, an administrator can use `SET PERSIST event_scheduler = ON;` if supported by the server, or configure `event_scheduler=ON` under `[mysqld]` in its configuration file. Recheck after restoration of a dump; include events when exporting, or rerun script 07 after restoring. Do not run this event on a separate historical ML training snapshot unless intentionally updating its labels.
+
+Reservation timestamps are local wall-clock DATETIME values. The database session/server clock, Flask connections and users' booking inputs should use the same London, Ontario time convention; check `NOW()` before testing. The project assumes that all elapsed, confirmed, non-cancelled bookings count as completed because there is no device check-in or telemetry. Expired Pending bookings are retained, not treated as actual use. New bookings must begin in the future; ended bookings cannot be edited or cancelled (even in the interval before the scheduled update). The reservation list refreshes every 15 seconds while visible and signed in, excluding writes and open dialogs. Normal status propagation is within roughly 75 seconds while the database and page are running.
+
 ## 3. Set up Python and backend configuration
 
 ### Windows (PowerShell)
@@ -154,7 +168,7 @@ Use `127.0.0.1` for both services, not a mixture of `localhost` and `127.0.0.1`.
 | Dashboard | Check database-derived device and reservation counts. |
 | Equipment search | Filter by name, category, location, status or time range. |
 | Booking | Create a reservation, then try an overlapping booking; it should be rejected. |
-| Reservation management | View details, edit and cancel an active booking. A student should only see their own records. |
+| Reservation management | View details, edit and cancel an active booking. A student should only see their own records. Create a short future booking; after it ends, confirm that it becomes Completed automatically and Edit/Cancel are unavailable. |
 | User management (admin) | Search, create and update users. |
 | Maintenance (admin) | Create or update a maintenance record; verify equipment state and booking conflict checks. |
 | Equipment analytics (admin) | Filter by date, group by equipment/category/location and check the returned statistics. |
@@ -172,7 +186,15 @@ SELECT * FROM Maintenance ORDER BY MaintenanceID DESC;
 
 The `02_seed_data.sql` file is static initialization code; it does not change when the live database changes. A previously displayed Workbench result grid must be queried again. For the final submission, export the final database as a new SQL dump (Workbench: Server > Data Export), rather than editing the seed scripts. Only use synthetic/test accounts; avoid distributing personal data or credentials. A dump containing `UserCredential` contains password hashes, so treat it as sensitive and share only through approved submission channels.
 
-Equipment analytics currently uses completed reservation hours as a proxy for utilization, divided by theoretical 24-hour-per-device calendar capacity. It does not deduct downtime or use lab opening hours; agree on this definition for the report.
+### Shared opening hours and utilization
+
+The app and demand ML features now use `common/opening_hours.py`: weekdays 08:00–22:00 (14 h), weekends 10:00–18:00 (8 h), closed Dec 24–Jan 2 inclusive (0 h). These are the existing synthetic ML calendar assumptions, not verified real campus hours. All reservation times follow the local London, Ontario convention. New bookings and edits must fit within a single open day; the backend also rejects time-filtered searches outside opening hours. Cancel remains available for otherwise actionable legacy bookings.
+
+For an inclusive selected date range, capacity = equipment count × sum of daily opening hours. Completed/reserved utilization = corresponding reservation hours ÷ capacity. A normal week has 86 h per machine; two machines have 172 h. Capacity is nominal (no deduction for maintenance, and based on the current number of machines). Closed days and zero capacity show N/A. Completed reservations are a proxy for use, not observed device use.
+
+Historical records are not deleted or changed by this fix. Run `database/08_audit_opening_hours.sql` (read-only) to identify bookings outside opening hours. Affected analytics groups preserve raw reservation hours and mark affected utilization ratios N/A; values exceeding nominal capacity are also flagged instead of being capped. Review legacy records with the team. The demand SQL view/feature definitions and trained model format are unchanged; inconsistent legacy history can still affect ML forecasts. Do not change historical records or retrain on them without agreement. Changing only the shared function location does not require retraining because its output is identical to the original ML calendar.
+
+To test: choose a normal Monday–Sunday range, check capacity = 86 × device count, choose a closed-only range, check N/A, and try valid and invalid times when creating and editing. No new SQL table or migration is required for this second fix. Keep script 07 installed for automatic completion.
 
 ## 8. Optional: enable ML predictions
 
@@ -196,6 +218,7 @@ Basic web functions do not require ML dependencies or trained model files. The p
 | 401 or 403 | Sign in; admin-only routes require a verified Admin/Administrator role. |
 | Browser cannot connect / CORS | Keep both servers running and match host and port to `FRONTEND_ORIGIN`. |
 | Page shows old content | Hard refresh (`Ctrl+F5`, or `Cmd+Shift+R` on macOS). |
+| Expired Confirmed reservation stays unchanged | Check script 07, `SHOW EVENTS FROM makerspace`, scheduler status, definer permissions and MySQL clock; close any open editor and refresh the Reservations page. |
 | ML model unavailable | Follow Section 8; do not load destructive training data into your active database. |
 
 ## 10. Repository structure
@@ -204,11 +227,12 @@ Basic web functions do not require ML dependencies or trained model files. The p
 ECE9014_Project_Group4/
 ├── README.md
 ├── backend/
-│   ├── app.py                # Original Flask app
+│   ├── app.py                # Flask app with reservation lifecycle checks
 │   ├── extended_api.py       # Additional APIs and authentication
 │   ├── requirements.txt
 │   └── README.md
-├── database/                # Schema, seed data, verification, ML views
+├── common/                  # Shared opening-hours rules
+├── database/                # Schema, seed data, verification, ML views, event and read-only audit
 ├── frontend/
 │   ├── index.html
 │   ├── style.css

@@ -30,7 +30,12 @@ import argparse
 import math
 import os
 import random
+import sys
 from datetime import date, datetime, time, timedelta
+
+# Shared opening calendar (common/opening_hours.py), also used by the backend
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from common.opening_hours import is_closed, opening_window
 
 # --------------------------------------------------------------------------
 # Static reference data
@@ -180,7 +185,7 @@ def in_range(d, m1, d1, m2, d2):
 
 def period(d):
     """Academic-calendar label for a date."""
-    if (d.month == 12 and d.day >= 24) or (d.month == 1 and d.day <= 2):
+    if is_closed(d):
         return "closed"
     if in_range(d, 1, 3, 1, 5):
         return "pre_term"
@@ -305,7 +310,8 @@ def generate(seed, n_users, sim_start, now, horizon_days):
     while d <= sim_end:
         future = d > now.date()
         p = period(d)
-        open_h, close_h = (10, 18) if d.weekday() >= 5 else (8, 22)
+        window = opening_window(d)  # None on closed days (no bookings then)
+        open_h, close_h = (window[0].hour, window[1].hour) if window else (0, 0)
 
         for eid, name, cat, loc in EQUIPMENT:
             cp, st = CAT_PARAMS[cat], state[eid]

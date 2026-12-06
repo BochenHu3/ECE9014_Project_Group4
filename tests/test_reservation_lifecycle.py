@@ -73,7 +73,7 @@ class Lifecycle(unittest.TestCase):
 
     def create(self,start,end):
         cursor=Cursor(); con=Connection(cursor)
-        env=extract('backend/app.py',{'parse_time_range','database_now','create_reservation'},dict(validate_booking_window=validate_booking_window,datetime=datetime,TIME_FORMAT='%Y-%m-%dT%H:%M:%S',request=SimpleNamespace(get_json=lambda:dict(userId=1,equipmentId=1,startTime=fmt(start),endTime=fmt(end))), connect_database=lambda:con,error_response=lambda code,msg,status:({'code':code},status),jsonify=lambda **kw:kw,MAINTENANCE_CONFLICT='maintenance conflict',RESERVATION_CONFLICT='reservation conflict'))
+        env=extract('backend/core.py',{'parse_time_range','database_now','create_reservation'},dict(validate_booking_window=validate_booking_window,datetime=datetime,TIME_FORMAT='%Y-%m-%dT%H:%M:%S',request=SimpleNamespace(get_json=lambda:dict(userId=1,equipmentId=1,startTime=fmt(start),endTime=fmt(end))), connect_database=lambda:con,error_response=lambda code,msg,status:({'code':code},status),jsonify=lambda **kw:kw,MAINTENANCE_CONFLICT='maintenance conflict',RESERVATION_CONFLICT='reservation conflict'))
         return env['create_reservation'](),cursor,con
 
     def test_create_past_rejected_without_insert(self):
@@ -96,7 +96,7 @@ class Lifecycle(unittest.TestCase):
         def one(cur,sql,params):
             if 'SELECT * FROM Reservation' in sql:return row
             return dict(equipmentId=1,userId=1,reservationStatus=status,isExpired=end<=NOW)
-        env=extract('backend/app.py',{'parse_time_range','database_now'},dict(validate_booking_window=validate_booking_window,datetime=datetime,TIME_FORMAT='%Y-%m-%dT%H:%M:%S'))
+        env=extract('backend/core.py',{'parse_time_range','database_now'},dict(validate_booking_window=validate_booking_window,datetime=datetime,TIME_FORMAT='%Y-%m-%dT%H:%M:%S'))
         env.update(dict(db=db,one=one,RES_SQL='RES_SQL',ident=lambda v,*args:v,require_user=lambda:None,obj=lambda:body or {},owner_or_admin=lambda uid:None,lock_equipment=lambda cur,ids:{1:'Available'},ACTIVE={'Pending','Confirmed'},fail=fail,clean=fmt,check_booking=lambda *args:None,reply=lambda v:v))
         extract('backend/extended_api.py',{'update_reservation','cancel_reservation'},env)
         return env,cursor

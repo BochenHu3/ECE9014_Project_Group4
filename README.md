@@ -135,7 +135,7 @@ macOS / Linux:
 .venv/bin/python -m flask --app backend.extended_api:app run --port 5001
 ```
 
-**Use `backend.extended_api:app`, not `backend.app`.** The extended module imports the original Flask app and adds the remaining routes, authentication and authorization. Stop any old Flask server on port 5001 first (`Ctrl+C`). Keep this terminal running.
+Use `backend.extended_api:app` to start the full API. The older `backend.app` command also loads the full API with the same authentication and authorization. Stop any existing Flask server on port 5001 first (`Ctrl+C`). Keep this terminal running.
 
 Check [Equipment API](http://127.0.0.1:5001/api/equipment), [Categories API](http://127.0.0.1:5001/api/categories), and [Locations API](http://127.0.0.1:5001/api/locations). They should return JSON. The root URL on port 5001 has no frontend page.
 

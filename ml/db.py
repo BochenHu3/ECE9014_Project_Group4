@@ -2,7 +2,7 @@
 Database connection for the ML code.
 
 Uses the same environment variables and defaults as the backend
-(backend/app.py), so the whole project is configured once:
+(backend/extended_api.py), so the whole project is configured once:
     DB_HOST (127.0.0.1)  DB_PORT (3306)  DB_USER (root)  DB_PASSWORD ("")  DB_NAME (makerspace)
 DB_URL, if set, overrides them (any SQLAlchemy URL).
 """

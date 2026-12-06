@@ -1,6 +1,5 @@
-"""Additive Flask API module. Run from repository root:
+"""Makerspace Flask API. Run from the repository root:
 python -m flask --app backend.extended_api run --port 5001
-The original Flask app is reused; reservation lifecycle checks are shared.
 """
 import os
 from datetime import datetime, date, timedelta
@@ -11,18 +10,31 @@ import re
 
 import click
 import pymysql
-from flask import request, jsonify, session, g
+from flask import Flask, request, jsonify, session, g
 from werkzeug.security import generate_password_hash, check_password_hash
-from backend.app import app, connect_database, parse_time_range, query_id, database_now
+from backend.core import connect_database, parse_time_range, query_id, database_now, routes
 from ml import queries
 from common.opening_hours import (OPENING_HOURS_DESCRIPTION, total_opening_hours,
                                   validate_booking_window)
 
+app = Flask(__name__)
+app.config.update(
+    DB_HOST=os.getenv('DB_HOST', '127.0.0.1'),
+    DB_PORT=int(os.getenv('DB_PORT', '3306')),
+    DB_USER=os.getenv('DB_USER', 'root'),
+    DB_PASSWORD=os.getenv('DB_PASSWORD', ''),
+    DB_NAME=os.getenv('DB_NAME', 'makerspace'),
+    FRONTEND_ORIGIN=os.getenv('FRONTEND_ORIGIN'),
+    MAX_CONTENT_LENGTH=16 * 1024,
+    SECRET_KEY=os.getenv('FLASK_SECRET_KEY'),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=os.getenv('SESSION_COOKIE_SECURE', '0') == '1',
+)
+app.register_blueprint(routes)
+
 # The old UI is intentionally supported only in explicitly enabled local demo mode.
 DEMO = os.getenv('MAKERSPACE_DEMO_MODE', '0') == '1'
-app.config.update(SECRET_KEY=os.getenv('FLASK_SECRET_KEY'),
-                  SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
-                  SESSION_COOKIE_SECURE=os.getenv('SESSION_COOKIE_SECURE', '0') == '1')
 ADMIN = {'admin', 'administrator'}
 ROLES = {'Student', 'Staff', 'Faculty', 'Admin', 'Administrator'}
 ACTIVE = {'Pending', 'Confirmed'}
@@ -197,8 +209,6 @@ def protect_api():
                     return reply(all_rows(cur, RES_SQL + ' WHERE r.UserID=%s ORDER BY r.StartTime,r.ReservationID', (user['userId'],)))
             if request.method == 'POST' and obj().get('userId') != user['userId']:
                 fail('forbidden', 'You may only book for yourself.', 403)
-    if request.path.endswith('/cancellation-risk'):
-        require_admin()
 
 # Route registration avoids replacing routes if teammates have already implemented them.
 def route(path, method='GET'):
@@ -375,14 +385,11 @@ def cancellation_risk(reservation_id):
         return predictor.predict_cancel(row)
     return ml_call(run)
 
-# Safely replace the insecure legacy risk endpoint at runtime only.
-# Keep its URL and JSON contract unchanged.
-for rule in list(app.url_map.iter_rules()):
-    if rule.rule=='/api/reservations/<int:reservation_id>/cancellation-risk' and 'GET' in rule.methods:
-        def secure_risk(reservation_id):
-            require_admin(); ident(reservation_id,'reservationId')
-            return reply(cancellation_risk(reservation_id))
-        app.view_functions[rule.endpoint]=secure_risk
+@app.get('/api/reservations/<int:reservation_id>/cancellation-risk')
+@admin_only
+def reservation_cancellation_risk(reservation_id):
+    ident(reservation_id, 'reservationId')
+    return reply(cancellation_risk(reservation_id))
 
 @route('/api/reservations/<int:reservation_id>')
 def reservation_detail(reservation_id):
